@@ -1,3 +1,29 @@
+const SUPPORTED_HOSTS = [
+    "xitter.sackettalum.net",
+    "xitter.space",
+];
+const SUPPORTED_ORIGINS = SUPPORTED_HOSTS.map(h => `https://${h}`);
+const TWEETDECK_URLS = SUPPORTED_ORIGINS.map(origin => `${origin}/i/tweetdeck`);
+
+function isTweetDeckUrl(url) {
+    return typeof url === "string" && TWEETDECK_URLS.some(td => url === td || url.startsWith(`${td}?`));
+}
+
+function isSupportedOriginUrl(url) {
+    return typeof url === "string" && SUPPORTED_ORIGINS.some(origin => url.startsWith(`${origin}/`));
+}
+
+function resolveTargetOrigin(request, sender) {
+    const candidate = request?.origin || sender?.url || "";
+    try {
+        const parsed = new URL(candidate);
+        if (SUPPORTED_ORIGINS.includes(parsed.origin)) {
+            return parsed.origin;
+        }
+    } catch (e) {}
+    return SUPPORTED_ORIGINS[0];
+}
+
 const extraInfoSpec = ["blocking", "responseHeaders"];
 if (chrome.webRequest.OnHeadersReceivedOptions.hasOwnProperty("EXTRA_HEADERS")) {
     extraInfoSpec.push("extraHeaders");
@@ -5,44 +31,17 @@ if (chrome.webRequest.OnHeadersReceivedOptions.hasOwnProperty("EXTRA_HEADERS")) 
 
 chrome.webRequest.onHeadersReceived.addListener(
     function(details) {
-        let headers = details.responseHeaders.filter(header => header.name.toLowerCase() !== 'content-security-policy' && header.name.toLowerCase() !== 'location');
+        let headers = details.responseHeaders.filter(
+            header => header.name.toLowerCase() !== "content-security-policy" &&
+                      header.name.toLowerCase() !== "x-frame-options" &&
+                      header.name.toLowerCase() !== "location"
+        );
         return {
             responseHeaders: headers
-        }
+        };
     },
-    {urls: ["https://twitter.com/i/tweetdeck", "https://x.com/i/tweetdeck", "https://x.com/i/tweetdeck?*"]},
+    { urls: TWEETDECK_URLS.flatMap(td => [td, `${td}?*`]) },
     extraInfoSpec
-);
-
-chrome.webRequest.onBeforeSendHeaders.addListener(
-    function(details) {
-        let headers = details.requestHeaders.filter(header => header.name.toLowerCase() !== 'referer');
-        return {
-            requestHeaders: headers
-        }
-    },
-    {urls: ["https://twitter.com/i/api/graphql/*", "https://x.com/i/api/graphql/*"]},
-    extraInfoSpec.map(s => s.replace('response', 'request'))
-)
-
-chrome.webRequest.onBeforeRequest.addListener(
-    function() {
-        return {
-            redirectUrl: 'https://twitter.com/i/tweetdeck'
-        }
-    },
-    {urls: ["https://tweetdeck.twitter.com/*", "https://tweetdeck.x.com/*"]},
-    ["blocking"]
-);
-
-chrome.webRequest.onBeforeRequest.addListener(
-    function() {
-        return {
-            redirectUrl: 'https://twitter.com/i/tweetdeck'
-        }
-    },
-    {urls: ["https://tweetdeck.com/*"]},
-    ["blocking"]
 );
 
 const isFirefox = typeof browser !== "undefined";
@@ -53,18 +52,14 @@ let urls = {};
 const flushCache = chrome.webRequest.handlerBehaviorChanged;
 
 chrome.webNavigation.onCommitted.addListener(
-    function (details) {
-        // Flushes in-memory cache when moving from other twitter.com sites to TweetDeck,
-        // because if cache hits, `onBeforeRequest` event won't be called (and thus we can't block unwanted requests below).
-        // Only needed in Chrome. See: https://developer.chrome.com/docs/extensions/reference/webRequest/#caching
+    function(details) {
         if (
             !isFirefox &&
-            (urls[details.tabId]?.[details.frameId].startsWith("https://twitter.com/") || urls[details.tabId]?.[details.frameId].startsWith("https://x.com/")) &&
+            isSupportedOriginUrl(urls[details.tabId]?.[details.frameId]) &&
             details.transitionType !== "reload" &&
-            (details.url === "https://twitter.com/i/tweetdeck" || details.url === "https://x.com/i/tweetdeck")
+            isTweetDeckUrl(details.url)
         ) {
             flushCache();
-        // Update stored URL
         }
         if (details.tabId === -1 || details.frameId !== 0) {
             return;
@@ -74,69 +69,46 @@ chrome.webNavigation.onCommitted.addListener(
         }
         urls[details.tabId][details.frameId] = details.url;
     },
-    { url: [{ hostSuffix: "twitter.com" }, { hostSuffix: "x.com" }] },
+    { url: SUPPORTED_HOSTS.map(host => ({ hostEquals: host })) }
 );
 
-// Block requests for files related to Web App, except for main.{random}.js (which may be needed for API connection)
+// Block Xitter web app scripts when loading /i/tweetdeck so they don't boot over TweetDeck.
 chrome.webRequest.onBeforeRequest.addListener(
-    function (details) {
+    function(details) {
         try {
             let parsedUrl = new URL(details.url);
             let path = parsedUrl.pathname;
-            // want to use details.originUrl but it's not available in Chrome
-            let requestFrom = urls[details.tabId][details.frameId];
+            let requestFrom = urls[details.tabId]?.[details.frameId] || "";
             if (
                 (
-                    path.startsWith("/responsive-web/client-web-legacy/") ||
-                    path.startsWith("/responsive-web/client-web/")
+                    path.startsWith("/abs/responsive-web/client-web-legacy/") ||
+                    path.startsWith("/abs/responsive-web/client-web/") ||
+                    path.startsWith("/i/xitter/boot-")
                 ) &&
-                (requestFrom === "https://twitter.com/i/tweetdeck" || requestFrom === "https://x.com/i/tweetdeck") &&
-                !path.includes('ondemand.s.') &&
-                !path.includes('vendor.')
+                isTweetDeckUrl(requestFrom)
             ) {
                 return {
-                    cancel: true,
+                    cancel: true
                 };
             }
         } catch (e) {}
     },
-    { urls: ["https://abs.twimg.com/*"] },
-    ["blocking"],
+    { urls: SUPPORTED_ORIGINS.flatMap(origin => [`${origin}/abs/*`, `${origin}/i/xitter/boot-*`]) },
+    ["blocking"]
 );
 
-chrome.runtime.onMessage.addListener(async (request, sender, sendResponse) => {
-    if(request.action === 'setcookie') {
-        chrome.cookies.getAll({url: "https://x.com"}, async cookies => {
-            console.log('setcookie', cookies);
-            chrome.tabs.query({ active: true, lastFocusedWindow: true }, tab => {
-                tab = tab[0];
-                chrome.cookies.getAllCookieStores(async cookieStores => {
-                    console.log('cookieStores', cookieStores, tab);
-                    const storeId = cookieStores?.find( cookieStore => cookieStore?.tabIds?.indexOf(tab?.id) !== -1)?.id;
-
-                    for(let cookie of cookies) {
-                        chrome.cookies.set({
-                            url: "https://twitter.com",
-                            name: cookie.name,
-                            value: cookie.value,
-                            expirationDate: cookie.expirationDate,
-                            domain: ".twitter.com",
-                            sameSite: cookie.sameSite,
-                            secure: cookie.secure,
-                            httpOnly: cookie.httpOnly,
-                            storeId
-                        }, () => {
-                            console.log('set cookie', cookie, storeId);
-                        });
-                    }
-                });
-            });
-        });
-    } else if(request.action === 'getcookie') {
-        chrome.cookies.getAll({url: "https://x.com"}, async cookies => {
-            console.log('getcookie', cookies);
-            sendResponse(cookies);
-        });
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.action === "getcookie") {
+        (async () => {
+            try {
+                const origin = resolveTargetOrigin(request, sender);
+                const cookies = await chrome.cookies.getAll({ url: origin });
+                sendResponse(cookies);
+            } catch (error) {
+                console.error("Failed to read Xitter cookies:", error);
+                sendResponse([]);
+            }
+        })();
         return true;
     }
 });

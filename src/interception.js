@@ -1,85 +1,145 @@
-const PUBLIC_TOKENS = [
-    "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
-];
-const NEW_API = `https://${location.hostname}/i/api/graphql`;
+(() => {
+const XITTER_ORIGIN = location.origin;
+const XITTER_HOST = location.hostname.toLowerCase();
+const XITTER_API = `${XITTER_ORIGIN}/api/v1`;
+const DEFAULT_AVATAR_URL = `${XITTER_ORIGIN}/public/icon-light.png`;
+
 const cursors = {};
-const OTD_INIT_TIME = Date.now();
+const seenFeedIds = {};
+const postCache = new Map();
+const MAX_POST_CACHE = 500;
+
+const userCacheById = new Map();
+const userCacheByName = new Map();
+
+function loadUserCache() {
+    try {
+        const raw = localStorage.OTDuserCache;
+        if (!raw) return;
+        const list = JSON.parse(raw);
+        if (!Array.isArray(list)) return;
+        for (const u of list) {
+            if (u && u.id_str && u.screen_name) {
+                userCacheById.set(String(u.id_str), u);
+                userCacheByName.set(String(u.screen_name).toLowerCase(), u);
+            }
+        }
+    } catch (e) {
+        console.warn("Error loading OTDuserCache:", e);
+    }
+}
+
+let userCacheSaveTimer = null;
+function scheduleUserCacheSave() {
+    if (userCacheSaveTimer) return;
+    userCacheSaveTimer = setTimeout(() => {
+        userCacheSaveTimer = null;
+        try {
+            const entries = Array.from(userCacheById.values()).slice(-300).map(u => ({
+                id_str: u.id_str,
+                screen_name: u.screen_name,
+                name: u.name,
+                profile_image_url_https: u.profile_image_url_https,
+            }));
+            localStorage.OTDuserCache = JSON.stringify(entries);
+        } catch (e) {}
+    }, 1500);
+}
+
+function cacheUser(legacyUser) {
+    if (!legacyUser || !legacyUser.id_str || !legacyUser.screen_name) return;
+    userCacheById.set(String(legacyUser.id_str), legacyUser);
+    userCacheByName.set(String(legacyUser.screen_name).toLowerCase(), legacyUser);
+    if (userCacheById.size > 1000) {
+        const oldestKey = userCacheById.keys().next().value;
+        const oldest = userCacheById.get(oldestKey);
+        userCacheById.delete(oldestKey);
+        if (oldest?.screen_name) {
+            userCacheByName.delete(oldest.screen_name.toLowerCase());
+        }
+    }
+    scheduleUserCacheSave();
+}
+
+function cacheRawPost(post) {
+    if (!post || !post.id) return;
+    postCache.set(String(post.id), post);
+    if (postCache.size > MAX_POST_CACHE) {
+        postCache.delete(postCache.keys().next().value);
+    }
+}
+
+loadUserCache();
 
 const generateID = () => {
     return Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-}
+};
 
-let verifiedUser;
-if(localStorage.OTDverifiedUser) {
+let verifiedUser = null;
+if (localStorage.OTDverifiedUser) {
     try {
         verifiedUser = JSON.parse(localStorage.OTDverifiedUser);
-    } catch(e) {
-        console.warn(`Error parsing OTDverifiedUser.`, e);
+        if (verifiedUser) cacheUser(verifiedUser);
+    } catch (e) {
+        console.warn("Error parsing OTDverifiedUser.", e);
         verifiedUser = null;
     }
 }
-let feeds;
-if(localStorage.OTDfeeds) {
+
+let feeds = {};
+if (localStorage.OTDfeeds) {
     try {
         feeds = JSON.parse(localStorage.OTDfeeds);
-    } catch(e) {
-        console.warn(`Error parsing OTDfeeds.`, e);
+    } catch (e) {
+        console.warn("Error parsing OTDfeeds.", e);
         feeds = {};
     }
 }
-let columns;
-if(localStorage.OTDcolumns) {
+
+let columns = {};
+if (localStorage.OTDcolumns) {
     try {
         columns = JSON.parse(localStorage.OTDcolumns);
-    } catch(e) {
-        console.warn(`Error parsing OTDcolumns.`, e);
+    } catch (e) {
+        console.warn("Error parsing OTDcolumns.", e);
         columns = {};
     }
 }
-let settings;
-if(localStorage.OTDsettings) {
+
+let settings = null;
+if (localStorage.OTDsettings) {
     try {
         settings = JSON.parse(localStorage.OTDsettings);
-    } catch(e) {
-        console.warn(`Error parsing OTDsettings.`, e);
+    } catch (e) {
+        console.warn("Error parsing OTDsettings.", e);
         settings = null;
     }
 }
-let seenNotifications = [];
-let seenHomeTweets = {};
-let timings = {
-    home: {},
-    list: {},
-    user: {},
-    search: {},
-}
-let refreshInterval = localStorage.OTDrefreshInterval ? parseInt(localStorage.OTDrefreshInterval) : 35000;
 
 function exportState() {
-	const a = document.createElement('a');
+    const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify({
-        feeds, 
+        feeds,
         columns,
         settings,
-        columnIds: localStorage.OTDcolumnIds ? JSON.parse(localStorage.OTDcolumnIds) : []
-    })], {type: 'application/json'}));
-    a.download = 'OTDState.json';
+        columnIds: localStorage.OTDcolumnIds ? JSON.parse(localStorage.OTDcolumnIds) : [],
+    })], { type: "application/json" }));
+    a.download = "OTDState.json";
     a.click();
 }
 
 function importState() {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = '.json';
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".json";
     input.onchange = async () => {
         const file = input.files[0];
-        if(!file) return;
+        if (!file) return;
         const reader = new FileReader();
-        reader.onload = async (e) => {
-            const text = e.target.result;
+        reader.onload = async e => {
             try {
-                const data = JSON.parse(text);
-                if(!data.feeds || !data.columns || !data.settings || !data.columnIds) {
+                const data = JSON.parse(e.target.result);
+                if (!data.feeds || !data.columns || !data.settings || !data.columnIds) {
                     throw new Error("Invalid file");
                 }
                 localStorage.OTDfeeds = JSON.stringify(data.feeds);
@@ -87,7 +147,7 @@ function importState() {
                 localStorage.OTDsettings = JSON.stringify(data.settings);
                 localStorage.OTDcolumnIds = JSON.stringify(data.columnIds);
                 location.reload();
-            } catch(e) {
+            } catch (err) {
                 alert("Error parsing file");
             }
         };
@@ -97,550 +157,70 @@ function importState() {
 }
 
 function cleanUp() {
-    let ids = localStorage.OTDcolumnIds ? JSON.parse(localStorage.OTDcolumnIds) : [];
-    for(let columnId in columns) {
-        if(!ids.includes(columnId)) {
+    const ids = localStorage.OTDcolumnIds ? JSON.parse(localStorage.OTDcolumnIds) : [];
+    for (const columnId in columns) {
+        if (!ids.includes(columnId)) {
             delete columns[columnId];
         }
     }
     localStorage.OTDcolumns = JSON.stringify(columns);
-    for(let id in feeds) {
-        if(!localStorage.OTDcolumns.includes(id)) {
+    for (const id in feeds) {
+        if (!localStorage.OTDcolumns.includes(id)) {
             delete feeds[id];
         }
     }
     localStorage.OTDfeeds = JSON.stringify(feeds);
 }
 
-function getFollows(id = getCurrentUserId(), cursor = -1, count = 5000) {
-	return new Promise(function (resolve, reject) {
-		var xhr = new XMLHttpRequest();
-		xhr.open("GET", `https://api.${location.hostname}/1.1/friends/ids.json?user_id=${id}&cursor=${cursor}&stringify_ids=true&count=${count}`, true);
-		xhr.setRequestHeader("X-Twitter-Active-User", "yes");
-		xhr.setRequestHeader("X-Twitter-Auth-Type", "OAuth2Session");
-		xhr.setRequestHeader("X-Twitter-Client-Language", "en");
-		xhr.setRequestHeader("Authorization", "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA");
-		xhr.setRequestHeader("X-Csrf-Token", (function () {
-			var csrf = document.cookie.match(/(?:^|;\s*)ct0=([0-9a-f]+)\s*(?:;|$)/);
-			return csrf ? csrf[1] : "";
-		})());
-		xhr.withCredentials = true;
-
-		xhr.onreadystatechange = function () {
-			if (xhr.readyState === 4 && xhr.status === 200) {
-				resolve(JSON.parse(xhr.responseText));
-			} else if (xhr.readyState === 4 && xhr.status !== 200) {
-                reject(xhr);
-            }
-		};
-		
-		xhr.send();
-	});
-}
-
-let followsData = JSON.parse(localStorage.OTDfollowsData || "{}");
-
-let updatingFollows = false;
-function updateFollows(id = getCurrentUserId()) {
-    if(followsData[id] && followsData[id].lastUpdate && Date.now() - +followsData[id].lastUpdate < 1000 * 60 * 60 * 6) return;
-    if(updatingFollows) return;
-    updatingFollows = true;
-
-    if(!followsData[id]) followsData[id] = {};
-    let newfollows = [];
-    let cursor = -1;
-    let count = 5000;
-    let i = 0;
-    let get = async () => {
-        let res = await getFollows(id, cursor, count);
-        newfollows = newfollows.concat(res.ids);
-        if(res.next_cursor_str === "0" || i++ > 10) {
-            followsData[id].lastUpdate = Date.now();
-            followsData[id].data = newfollows;
-            localStorage.OTDfollowsData = JSON.stringify(followsData);
-            updatingFollows = false;
-            return;
-        }
-        cursor = res.next_cursor_str;
-        get();
-    };
-
-    get();
-}
-
-// setTimeout(updateFollows, 1000);
-// setInterval(updateFollows, 1000 * 60);
-
-function parseNoteTweet(result) {
-    let text, entities;
-    if (result.note_tweet.note_tweet_results.result) {
-        text = result.note_tweet.note_tweet_results.result.text;
-        entities = result.note_tweet.note_tweet_results.result.entity_set ?? {};
-        if (result.note_tweet.note_tweet_results.result.richtext?.richtext_tags?.length) {
-            entities.richtext = result.note_tweet.note_tweet_results.result.richtext.richtext_tags; // logically, richtext is an entity, right?
-        }
-    } else {
-        text = result.note_tweet.note_tweet_results.text;
-        entities = result.note_tweet.note_tweet_results.entity_set;
-    }
-    return { text, entities };
-}
-
-function parseTweetCard(card) {
-    const legacy = card?.legacy;
-    if (!legacy) return;
-    const bindings = Array.isArray(legacy.binding_values)
-        ? Object.fromEntries(legacy.binding_values.filter(entry => entry?.key && entry.value).map(entry => [entry.key, entry.value]))
-        : legacy.binding_values || {};
-    const normalized = { ...legacy, binding_values: bindings };
-    if (legacy.name !== "unified_card") return normalized;
-    try {
-        const payload = JSON.parse(bindings.unified_card?.string_value);
-        if (!["image_website", "image_carousel_website", "image_multi_dest_carousel_website", "image_collection_website"].includes(payload?.type)) return normalized;
-        const objects = payload.component_objects || {};
-        const slides = payload.layout?.data?.slides;
-        const order = Array.isArray(slides) && slides.length
-            ? slides.flat()
-            : payload.components;
-        if (!Array.isArray(order)) return normalized;
-        const mediaKey = order.find(key => ["media", "swipeable_media"].includes(objects[key]?.type));
-        const component = objects[mediaKey];
-        const slot = component?.type === "swipeable_media" ? component.data?.media_list?.[0] : component?.data;
-        const media = payload.media_entities?.[slot?.id];
-        if (media?.type !== "photo") return normalized;
-        const imageUrl = media.media_url_https || media.media_url;
-        const image = new URL(imageUrl);
-        if (!["https:", "http:"].includes(image.protocol)) return normalized;
-        const slide = Array.isArray(slides) ? slides.find(keys => Array.isArray(keys) && keys.includes(mediaKey)) : null;
-        const details = (slide || order).map(key => objects[key]).find(value => value?.type === "details")?.data;
-        const destinationKey = slot?.destination || component?.data?.destination || details?.destination;
-        const destination = payload.destination_objects?.[destinationKey];
-        if (!["browser", "browser_with_docked_media"].includes(destination?.type)) return normalized;
-        const urlData = destination.data?.url_data;
-        const url = new URL(urlData?.url);
-        if (!["https:", "http:"].includes(url.protocol)) return normalized;
-        const vanity = typeof urlData.vanity === "string" && urlData.vanity ? urlData.vanity : url.hostname;
-        const stringValue = value => ({ type: "STRING", string_value: value });
-        const converted = {
-            card_url: stringValue(urlData.url),
-            title: stringValue(typeof details?.title?.content === "string" && details.title.content ? details.title.content : vanity),
-            description: stringValue(typeof details?.subtitle?.content === "string" ? details.subtitle.content : ""),
-            domain: stringValue(vanity),
-            vanity_url: stringValue(vanity),
-        };
-        for (const prefix of ["photo_image_full_size", "summary_photo_image", "thumbnail_image"]) {
-            for (const [suffix, bucket] of [["", "medium"], ["_small", "small"], ["_large", "large"], ["_x_large", "large"], ["_original", "original"]]) {
-                const sizes = media.sizes || {};
-                const size = sizes[bucket] || sizes.medium || sizes.large || {};
-                const width = bucket === "original" ? media.original_info?.width || sizes.large?.w || 0 : size.w || 0;
-                const height = bucket === "original" ? media.original_info?.height || sizes.large?.h || 0 : size.h || 0;
-                converted[prefix + suffix] = { type: "IMAGE", image_value: { url: imageUrl, width, height } };
-            }
-        }
-        return { ...legacy, name: "summary_large_image", url: urlData.url, binding_values: converted };
-    } catch {
-        return normalized;
-    }
-}
-
-function parseUser(result, id_str) {
-    const user = result.legacy || {};
-    id_str = id_str || result.rest_id;
-    user.id_str = id_str;
-    user.id = +id_str;
-    const set = (key, value) => {
-        if (user[key] == null && value != null) user[key] = value;
-    };
-
-    set("name", result.core?.name);
-    set("screen_name", result.core?.screen_name);
-    set("created_at", result.core?.created_at);
-    if (!user.profile_image_url && result.avatar?.image_url) {
-        user.profile_image_url = result.avatar.image_url;
-        user.profile_image_url_https = result.avatar.image_url.replace("http://", "https://");
-    }
-    if (!user.profile_image_url && user.profile_image_url_https) {
-        user.profile_image_url = user.profile_image_url_https.replace("https://", "http://");
-    }
-    set("profile_banner_url", result.banner?.image_url);
-
-    set("followers_count", result.relationship_counts?.followers);
-    set("friends_count", result.relationship_counts?.following);
-    set("statuses_count", result.tweet_counts?.tweets);
-    set("media_count", result.tweet_counts?.media_tweets);
-    set("favourites_count", result.action_counts?.favorites_count);
-    set("listed_count", 0);
-
-    set("description", result.profile_bio?.description);
-    if (!user.entities && result.profile_bio?.entities) {
-        const entities = result.profile_bio.entities;
-        user.entities = {
-            description: { urls: entities.description?.urls || [] },
-            url: { urls: entities.url?.urls || [] },
-        };
-    }
-    set("url", result.website?.url);
-    set("location", result.location?.location);
-    set("pinned_tweet_ids_str", result.pinned_items?.tweet_ids_str || []);
-    set("possibly_sensitive", result.possibly_sensitive);
-    set("profile_interstitial_type", result.profile_metadata?.profile_interstitial_type);
-    set("translator_type", result.profile_translation?.translator_type);
-    set("protected", result.privacy?.protected);
-
-    const rel = result.relationship_perspectives || {};
-    set("following", rel.following);
-    set("followed_by", rel.followed_by);
-    set("blocking", rel.blocking);
-    set("blocked_by", rel.blocked_by);
-    set("muting", rel.muting);
-    set("follow_request_sent", result.follow_request_sent);
-    set("notifications", result.notifications_settings?.notifications_enabled);
-
-    if (result.verification?.verified) {
-        user.verified = true;
-    }
-    if (result.is_blue_verified) {
-        user.verified = true;
-        user.verified_type = "Blue";
-    }
-    return user;
-}
-
-// The legacy timeline can contain asset IDs without ticker metadata.
-const knownSmartTagTickers = new Map([
-    ["zcash:native", "ZEC"],
-    ["pearl-2:native", "PEARL"],
-]);
-const smartTagAssetPattern = /(?<![\w:$./-])[a-z][a-z0-9-]{0,39}:(?:native|0x[\da-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![\w:/-]|\.\w)/g;
-const smartTagPostCache = new Map();
-
-function addSmartTagFallbacks(tweet, smarttags) {
-    const tags = Array.isArray(smarttags) ? [...smarttags] : [];
-    const publicPost = tweet.user.protected === false && /^\w{1,15}$/.test(tweet.user.screen_name ?? "") &&
-        /^\d{1,20}$/.test(tweet.id_str ?? "")
-        ? { screenName: tweet.user.screen_name, id: tweet.id_str }
-        : null;
-    for (const match of tweet.text.matchAll(smartTagAssetPattern)) {
-        const assetId = match[0];
-        const ticker = knownSmartTagTickers.get(assetId);
-        if (!ticker && !publicPost) continue;
-        const start = Array.from(tweet.text.slice(0, match.index)).length;
-        const end = start + assetId.length;
-        if (tags.some((entry) => entry?.tag?.rest_id === assetId && entry.text === assetId &&
-            entry.indices?.[0] === start && entry.indices?.[1] === end &&
-            (entry.tag.info?.info?.ticker || entry.publicPost))) continue;
-        tags.push({
-            indices: [start, end],
-            text: assetId,
-            tag: { rest_id: assetId, info: { info: { ticker } } },
-            publicPost: ticker ? null : publicPost,
-        });
-    }
-    if (tags.length) tweet.entities = { ...tweet.entities, smarttags: tags };
-}
-
-function smartTagSearchUrl(label, assetId) {
-    return `https://x.com/search?q=${encodeURIComponent(label + " OR " + assetId)}&src=smarttag_click`;
-}
-
-function loadPublicSmartTagTickers(screenName, postId) {
-    if (!/^\w{1,15}$/.test(screenName) || !/^\d{1,20}$/.test(postId)) return Promise.resolve(new Map());
-    if (smartTagPostCache.has(postId)) return smartTagPostCache.get(postId);
-    const request = fetch(`https://x.com/${screenName}/status/${postId}`, {
-        credentials: "omit",
-        redirect: "error",
-        referrerPolicy: "no-referrer",
-        signal: AbortSignal.timeout?.(6000),
-    }).then(async (response) => {
-        if (!response.ok) return new Map();
-        const html = await response.text();
-        // The public page includes serialized JSON for the focal post.
-        const payloads = html.matchAll(/kind:"Result\.Ok",value:("(?:(?:\\.)|[^"\\])*")/g);
-        for (const [, payload] of payloads) {
-            const serialized = JSON.parse(payload);
-            if (!serialized.startsWith("{")) continue;
-            const post = JSON.parse(serialized).data?.tweet_result_by_rest_id?.result;
-            if (post?.rest_id !== postId || !Array.isArray(post.details?.smarttags)) continue;
-            const tickers = new Map();
-            for (const entity of post.details.smarttags) {
-                const ticker = entity?.tag?.info?.info?.ticker;
-                const assetId = entity?.tag?.rest_id;
-                if (typeof ticker === "string" && ticker && typeof assetId === "string") tickers.set(assetId, ticker);
-            }
-            return tickers;
-        }
-        return new Map();
-    }).catch(() => new Map());
-    smartTagPostCache.set(postId, request);
-    if (smartTagPostCache.size > 128) smartTagPostCache.delete(smartTagPostCache.keys().next().value);
-    return request;
-}
-
-if (typeof customElements !== "undefined" && !customElements.get("otd-smart-tag")) {
-    customElements.define("otd-smart-tag", class extends HTMLElement {
-        async connectedCallback() {
-            if (this.firstElementChild) return;
-            const { screenName, postId } = this.dataset;
-            const assetId = this.textContent;
-            const tickers = await loadPublicSmartTagTickers(screenName, postId);
-            const ticker = tickers.get(assetId);
-            if (!ticker || !this.isConnected || this.firstElementChild) return;
-
-            const label = "$" + ticker.replace(/^\$/, "");
-            const link = document.createElement("a");
-            link.textContent = label;
-            link.href = smartTagSearchUrl(label, assetId);
-            link.target = "_blank";
-            link.rel = "url noopener noreferrer";
-            this.replaceChildren(link);
-        }
-    });
-}
-
-function parseTweetResult(result, expandNote) {
-    const limitation = result?.limitedActionResults?.limited_actions?.find((entry) => entry.action === "Reply");
-    if (!result?.legacy) result = result?.tweet;
-    const tweet = result?.legacy;
-    const user = result?.core?.user_results?.result;
-    if (!tweet || !user) return;
-
-    const details = result.details;
-    tweet.id_str ??= result.rest_id;
-    tweet.user_id_str ??= user.rest_id;
-    tweet.id ??= +tweet.id_str;
-    tweet.conversation_id = +tweet.conversation_id_str;
-    tweet.user = parseUser(user, tweet.user_id_str);
-    if (limitation) {
-        tweet.limited_actions_text = limitation.prompt?.subtext?.text || "This tweet has limitations to who can reply.";
-    }
-
-    if (tweet.full_text == null && typeof details?.full_text === "string") {
-        // X can return post text and entities outside the legacy object.
-        Object.assign(tweet, { ...result.counts, full_text: details.full_text });
-        tweet.display_text_range = details.display_text_range;
-        if (details.created_at_ms != null) {
-            tweet.created_at ??= new Date(details.created_at_ms).toUTCString();
-        }
-        tweet.entities = {
-            ...tweet.entities,
-            hashtags: details.hashtag_entities,
-            user_mentions: result.mention_entities,
-            urls: result.url_entities,
-        };
-        if (result.media_entities2?.length) {
-            const characters = Array.from(tweet.full_text);
-            tweet.extended_entities ??= {
-                media: result.media_entities2.map((media) => ({
-                    ...media,
-                    url: media.url ?? (media.indices && characters.slice(...media.indices).join("")),
-                })),
-            };
-        }
-    }
-
-    const smarttags = details?.smarttags ?? tweet.entities?.smarttags;
-    const note = expandNote && result.note_tweet?.note_tweet_results && parseNoteTweet(result);
-    if (typeof note?.text === "string") {
-        tweet.full_text = note.text;
-        tweet.entities = note.entities ?? {};
-        tweet.display_text_range = undefined;
-    }
-    tweet.text = tweet.full_text ?? tweet.text ?? "";
-    addSmartTagFallbacks(tweet, typeof note?.text === "string" ? tweet.entities.smarttags : smarttags);
-
-    const repost = tweet.retweeted_status_result?.result ?? result.retweeted_tweet_results?.result;
-    if (repost) {
-        const parsed = parseTweetResult(repost, localStorage.OTDenableAutoExpand === "1");
-        if (parsed) tweet.retweeted_status = parsed;
-    }
-
-    const quoteResults = result.quoted_status_result ?? tweet.quoted_status_result ?? result.quoted_tweet_results;
-    if (quoteResults) {
-        const parsed = parseTweetResult(quoteResults.result, false);
-        if (parsed) tweet.quoted_status = parsed;
-        tweet.quoted_status_id_str ??= parsed?.id_str ?? quoteResults.rest_id;
-    }
-
-    const card = parseTweetCard(result.card);
-    if (card) tweet.card = card;
-    if (result.views) {
-        tweet.ext ??= {};
-        tweet.ext.views = { r: { ok: { count: +result.views.count } } };
-    }
-    if (result.source) tweet.source = result.source;
-    if (result.birdwatch_pivot) tweet.birdwatch = result.birdwatch_pivot;
-
-    if (tweet.favorited && tweet.favorite_count === 0) tweet.favorite_count = 1;
-    if (tweet.retweeted && tweet.retweet_count === 0) tweet.retweet_count = 1;
-
-    return tweet;
-}
-
-function parseTweet(res) {
-    try {
-        return parseTweetResult(res, true);
-    } catch (e) {
-        console.error('error parsing tweet', e, res);
-        throw new Error('error parsing tweet');
-    }
-}
-
 function getCurrentUserId() {
-    let accounts = TD.storage.accountController.getAll();
-    let screen_name = TD.storage.accountController.getUserIdentifier();
-    let account = accounts.find((account) => account.state.username === screen_name);
-    return account?.state?.userId ?? verifiedUser?.id_str ?? localStorage.twitterAccountID;
-}
-
-function generateParams(features, variables, fieldToggles) {
-    let params = new URLSearchParams();
-    params.append("variables", JSON.stringify(variables));
-    params.append("features", JSON.stringify({ rweb_cashtags_enabled: true, ...features }));
-    if (fieldToggles) params.append("fieldToggles", JSON.stringify(fieldToggles));
-
-    return params.toString();
-}
-
-function extractAssignedJSON(html, varName = "window.__INITIAL_STATE__") {
-    const assignPos = html.indexOf(varName);
-    if (assignPos === -1) {
-        console.error(html);
-        throw new Error(`Variable ${varName} not found`);
-    }
-  
-    let i = assignPos + varName.length;
-    while (i < html.length && /\s/.test(html[i])) i++;
-    if (html[i] !== '=') {
-      i = html.indexOf('=', i);
-      if (i === -1) throw new Error(`Assignment for ${varName} not found`);
-    }
-    i++; // skip '='
-    while (i < html.length && /\s/.test(html[i])) i++;
-  
-    const opener = html[i];
-    if (opener !== '{' && opener !== '[') {
-      throw new Error(`Expected JSON object/array after ${varName} = ...`);
-    }
-    const closer = opener === '{' ? '}' : ']';
-  
-    let depth = 0, inStr = false, quote = null, escaped = false;
-    const start = i;
-    for (; i < html.length; i++) {
-      const ch = html[i];
-  
-      if (inStr) {
-        if (escaped) {
-          escaped = false;
-        } else if (ch === '\\') {
-          escaped = true;
-        } else if (ch === quote) {
-          inStr = false;
-          quote = null;
-        }
-        continue;
-      }
-      if (ch === '"' || ch === "'") {
-        inStr = true;
-        quote = ch;
-        continue;
-      }
-      if (ch === opener) depth++;
-      else if (ch === closer) {
-        depth--;
-        if (depth === 0) break;
-      }
-    }
-    if (depth !== 0) throw new Error(`Unterminated JSON for ${varName}`);
-  
-    let jsonText = html.slice(start, i + 1);
-  
-    let j = i + 1;
-    while (j < html.length && /\s/.test(html[j])) j++;
-    if (html[j] === ';') j++;
-  
     try {
-      return JSON.parse(stripBOM(jsonText));
-    } catch (e) {
-      const repaired = repairCommonJSONIssues(jsonText);
-      try {
-        return JSON.parse(repaired);
-      } catch (e2) {
-        const ctx = repaired.slice(0, 1200);
-        throw new Error(
-          `Found assignment, but JSON.parse failed twice. First: ${e.message}. Second: ${e2.message}. ` +
-          `Sample of repaired text start:\n${ctx}`
-        );
-      }
-    }
-  
-    function stripBOM(s) {
-      return s.charCodeAt(0) === 0xFEFF ? s.slice(1) : s;
-    }
-  
-    function repairCommonJSONIssues(s) {
-      s = stripBOM(s);
-  
-      let out = '';
-      let inStr = false;
-      let quote = null;
-      let escaped = false;
-  
-      for (let k = 0; k < s.length; k++) {
-        let ch = s[k];
-  
-        if (!inStr) {
-          if (ch === '"' || ch === "'") {
-            inStr = true;
-            quote = ch;
-            out += ch;
-            continue;
-          }
-          out += ch;
-          continue;
-        }
-  
-        if (escaped) {
-          escaped = false;
-          out += ch;
-          continue;
-        }
-        if (ch === '\\') {
-          escaped = true;
-          out += ch;
-          continue;
-        }
-        if (ch === quote) {
-          inStr = false;
-          quote = null;
-          out += ch;
-          continue;
-        }
-  
-        const code = ch.charCodeAt(0);
-  
-        if (code === 0x2028) { out += '\\u2028'; continue; }
-        if (code === 0x2029) { out += '\\u2029'; continue; }
-  
-        if (code >= 0x00 && code <= 0x1F) {
-          if (ch === '\n') { out += '\\n'; continue; }
-          if (ch === '\r') { out += '\\r'; continue; }
-          if (ch === '\t') { out += '\\t'; continue; }
-          if (ch === '\b') { out += '\\b'; continue; }
-          if (ch === '\f') { out += '\\f'; continue; }
-          out += '\\u' + code.toString(16).padStart(4, '0');
-          continue;
-        }
-  
-        out += ch;
-      }
-  
-      return out;
-    }
+        const accounts = TD?.storage?.accountController?.getAll?.() || [];
+        const screen_name = TD?.storage?.accountController?.getUserIdentifier?.();
+        const account = accounts.find(acc => acc.state.username === screen_name);
+        if (account?.state?.userId) return String(account.state.userId);
+    } catch (e) {}
+    return verifiedUser?.id_str ?? window.__XITTER_INITIAL_ME__?.id ?? localStorage.twitterAccountID ?? "";
 }
-function formatTwitterStyle(date) {
-    const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  
+
+function getCurrentScreenName() {
+    try {
+        const name = TD?.storage?.accountController?.getUserIdentifier?.();
+        if (name) return name;
+    } catch (e) {}
+    return verifiedUser?.screen_name ?? window.__XITTER_INITIAL_ME__?.screen_name ?? "";
+}
+
+function resolveScreenNameById(userId) {
+    if (!userId) return getCurrentScreenName();
+    const idStr = String(userId);
+    if (verifiedUser?.id_str === idStr && verifiedUser.screen_name) {
+        return verifiedUser.screen_name;
+    }
+    const cached = userCacheById.get(idStr);
+    if (cached?.screen_name) return cached.screen_name;
+    try {
+        const tdUser = TD?.cache?.twitterUsers?.getById?.(idStr);
+        if (tdUser?.screenName) return tdUser.screenName;
+    } catch (e) {}
+    try {
+        const accounts = TD?.storage?.accountController?.getAll?.() || [];
+        const acc = accounts.find(a => String(a?.state?.userId) === idStr);
+        if (acc?.state?.username) return acc.state.username;
+    } catch (e) {}
+    return null;
+}
+
+function getXitterToken() {
+    return (localStorage.getItem("xitterApiToken") || "").trim();
+}
+
+function formatTwitterStyle(dateInput) {
+    const date = dateInput instanceof Date ? dateInput : new Date(dateInput || Date.now());
+    if (Number.isNaN(date.getTime())) {
+        return formatTwitterStyle(new Date());
+    }
+    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const day = days[date.getUTCDay()];
     const month = months[date.getUTCMonth()];
     const dayNum = String(date.getUTCDate()).padStart(2, "0");
@@ -648,1933 +228,1610 @@ function formatTwitterStyle(date) {
     const mins = String(date.getUTCMinutes()).padStart(2, "0");
     const secs = String(date.getUTCSeconds()).padStart(2, "0");
     const year = date.getUTCFullYear();
-  
     return `${day} ${month} ${dayNum} ${hours}:${mins}:${secs} +0000 ${year}`;
 }
 
-function emulateResponse(xhr) {
-    xhr._status = 200;
-    xhr._readyState = 4;
-    xhr.responseHeaderOverride = {
-        "content-type": () => "application/json"
-    }
-    const loadEvent = new ProgressEvent('load');
-    loadEvent.lengthComputable = true;
-    loadEvent.loaded = 1;
-    loadEvent.total = 1;
-
-    if(xhr.onload) xhr.onload(loadEvent);
-    if(xhr.onloadend) xhr.onloadend(loadEvent);
-
-    const readyStateEvent = new Event('readystatechange');
-    if(xhr.onreadystatechange) xhr.onreadystatechange(readyStateEvent);
+function toAbsoluteUrl(url) {
+    if (!url) return "";
+    if (/^https?:\/\//i.test(url)) return url;
+    if (url.startsWith("//")) return `https:${url}`;
+    if (url.startsWith("/")) return `${XITTER_ORIGIN}${url}`;
+    return `${XITTER_ORIGIN}/${url}`;
 }
 
-let counter = 0;
-let bookmarkTimes = {};
-const OriginalXHR = XMLHttpRequest;
-const proxyRoutes = [
-    // Home timeline
-    {
-        path: "/1.1/statuses/home_timeline.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let variables = {"count":40,"includePromotedContent":true,"latestControlAvailable":true};
-                let features = {"rweb_video_screen_enabled":false,"profile_label_improvements_pcf_label_in_post_enabled":true,"responsive_web_profile_redirect_enabled":false,"rweb_tipjar_consumption_enabled":true,"verified_phone_label_enabled":false,"creator_subscriptions_tweet_preview_api_enabled":true,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"premium_content_api_read_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"responsive_web_grok_analyze_button_fetch_trends_enabled":false,"responsive_web_grok_analyze_post_followups_enabled":true,"responsive_web_jetfuel_frame":true,"responsive_web_grok_share_attachment_enabled":true,"articles_preview_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"responsive_web_grok_show_grok_translated_post":false,"responsive_web_grok_analysis_button_from_backend":true,"creator_subscriptions_quote_tweet_preview_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":true,"responsive_web_grok_image_annotation_enabled":true,"responsive_web_grok_imagine_annotation_enabled":true,"responsive_web_grok_community_note_auto_translation_is_enabled":false,"responsive_web_enhance_cards_enabled":false};
+function utf16OffsetToCodePoint(str, utf16Offset) {
+    return Array.from(str.slice(0, utf16Offset)).length;
+}
 
-                let max_id = params.get("max_id");
-                let since_id = params.get("since_id");
-                let user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? params.get("user_id") ?? getCurrentUserId();
-                if(params.get("user_id")) {
-                    xhr.storage.user_id = params.get("user_id");
-                }
-                if (max_id) {
-                    let bn = BigInt(params.get("max_id"));
-                    bn += BigInt(1);
-                    if (cursors[`home-${user_id}-${bn}`]) {
-                        variables.cursor = cursors[`home-${user_id}-${bn}`];
-                        // xhr.storage.cursor = true;
-                    }
-                }
-                if (since_id) {
-                    let bn = BigInt(params.get("since_id"));
-                    if (cursors[`home-${user_id}-${bn}-top`]) {
-                        variables.cursor = cursors[`home-${user_id}-${bn}-top`];
-                        xhr.storage.cursor = true;
-                        xhr.storage.since_id = since_id;
-                    }
-                }
-                xhr.modUrl = `${NEW_API}/cWF3cqWadLlIXA6KJWhcew/HomeLatestTimeline?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
+function extractUrlEntities(text) {
+    const urls = [];
+    if (!text) return urls;
+    const urlRegex = /https?:\/\/[^\s<>"')\]]+/gi;
+    for (const match of text.matchAll(urlRegex)) {
+        let raw = match[0];
+        while (/[.,!?;:]$/.test(raw)) {
+            raw = raw.slice(0, -1);
+        }
+        if (!raw) continue;
+        const start = utf16OffsetToCodePoint(text, match.index);
+        const end = start + Array.from(raw).length;
+        const stripped = raw.replace(/^https?:\/\//i, "");
+        const display = stripped.slice(0, 32) + (stripped.length > 32 ? "…" : "");
+        urls.push({
+            url: raw,
+            expanded_url: raw,
+            display_url: display,
+            indices: [start, end],
+        });
+    }
+    return urls;
+}
+
+function extractTextEntities(text) {
+    const str = typeof text === "string" ? text : "";
+    const urls = extractUrlEntities(str);
+    const urlRanges = urls.map(u => u.indices);
+    const insideUrl = (start, end) => urlRanges.some(([uStart, uEnd]) => start >= uStart && end <= uEnd);
+
+    const user_mentions = [];
+    const mentionRegex = /(^|[^\w@])@([A-Za-z0-9_]{1,32})/g;
+    for (const match of str.matchAll(mentionRegex)) {
+        const prefixLen = match[1].length;
+        const handle = match[2];
+        const utf16Start = match.index + prefixLen;
+        const start = utf16OffsetToCodePoint(str, utf16Start);
+        const end = start + 1 + Array.from(handle).length;
+        if (insideUrl(start, end)) continue;
+        const cached = userCacheByName.get(handle.toLowerCase());
+        user_mentions.push({
+            screen_name: handle,
+            name: cached?.name || handle,
+            id_str: cached?.id_str || "0",
+            id: cached?.id || 0,
+            indices: [start, end],
+        });
+    }
+
+    const hashtags = [];
+    const hashtagRegex = /(^|[^\w&#])#([A-Za-z0-9_]+)/g;
+    for (const match of str.matchAll(hashtagRegex)) {
+        const prefixLen = match[1].length;
+        const tag = match[2];
+        if (/^\d+$/.test(tag)) continue;
+        const utf16Start = match.index + prefixLen;
+        const start = utf16OffsetToCodePoint(str, utf16Start);
+        const end = start + 1 + Array.from(tag).length;
+        if (insideUrl(start, end)) continue;
+        hashtags.push({
+            text: tag,
+            indices: [start, end],
+        });
+    }
+
+    const symbols = [];
+    const cashtagRegex = /(^|[^\w$])\$([A-Za-z]{1,6})(?![A-Za-z0-9_])/g;
+    for (const match of str.matchAll(cashtagRegex)) {
+        const prefixLen = match[1].length;
+        const sym = match[2];
+        const utf16Start = match.index + prefixLen;
+        const start = utf16OffsetToCodePoint(str, utf16Start);
+        const end = start + 1 + Array.from(sym).length;
+        if (insideUrl(start, end)) continue;
+        symbols.push({
+            text: sym,
+            indices: [start, end],
+        });
+    }
+
+    return { urls, user_mentions, hashtags, symbols };
+}
+
+function xitterUserToLegacy(u) {
+    if (!u) return null;
+    const idStr = String(u.id ?? "0");
+    const avatar = u.avatar_url ? toAbsoluteUrl(u.avatar_url) : DEFAULT_AVATAR_URL;
+    const banner = u.banner_url ? toAbsoluteUrl(u.banner_url) : undefined;
+    const bio = u.bio ?? "";
+    const website = u.website || null;
+    const websiteUrls = website
+        ? [{
+            url: website,
+            expanded_url: website,
+            display_url: website.replace(/^https?:\/\//i, ""),
+            indices: [0, Array.from(website).length],
+        }]
+        : [];
+
+    const legacy = {
+        id: Number(idStr) || 0,
+        id_str: idStr,
+        name: u.name || u.screen_name || "",
+        screen_name: u.screen_name || "",
+        location: u.location || "",
+        description: bio,
+        url: website,
+        entities: {
+            url: { urls: websiteUrls },
+            description: { urls: extractUrlEntities(bio) },
         },
-        openHandler: (xhr, method, url, async, username, password) => {
-            let user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? xhr.storage.user_id ?? getCurrentUserId();
-            xhr.storage.user_id = user_id;
-            if(!timings.home[user_id]) {
-                timings.home[user_id] = 0;
-            }
-            if(Date.now() - timings.home[user_id] < refreshInterval && xhr.storage.cursor && Math.random() > 0.6) {
-                xhr.storage.cancelled = true;
-            } else {
-                xhr.open(method, url, async, username, password);
-                timings.home[user_id] = Date.now();
-            }
-        },
-        sendHandler: (xhr, data) => {
-            if(xhr.storage.cancelled) {
-                emulateResponse(xhr);
-            } else {
-                xhr.send(data);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.storage.user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? getCurrentUserId();
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            // updateFollows(xhr.storage.user_id);
-        },
-        afterRequest: (xhr) => {
-            if(xhr.storage.cancelled) {
-                return [];
-            }
-            if(xhr.storage.data) {
-                return xhr.storage.data;
-            }
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            if (data.errors && data.errors[0]) {
-                return [];
-            }
-            let instructions = data.data.home.home_timeline_urt.instructions;
-            let entries = instructions.find((i) => i.type === "TimelineAddEntries");
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-            let tweets = [];
-            for (let e of entries) {
-                // thats a lot of trash https://lune.dimden.dev/0bf524e52eb.png
-                if (e.entryId.startsWith("tweet-")) {
-                    let res = e.content.itemContent.tweet_results.result;
-                    let tweet = parseTweet(res);
-                    if (!tweet) continue;
-                    if (
-                        tweet.source &&
-                        (tweet.source.includes("Twitter for Advertisers") ||
-                            tweet.source.includes("advertiser-interface"))
-                    )
-                        continue;
-                    if (tweet.user.blocking || tweet.user.muting) continue;
+        protected: Boolean(u.protected),
+        followers_count: u.counts?.followers ?? 0,
+        friends_count: u.counts?.following ?? 0,
+        listed_count: 0,
+        created_at: formatTwitterStyle(u.created_at),
+        favourites_count: u.counts?.likes ?? 0,
+        utc_offset: null,
+        time_zone: null,
+        geo_enabled: false,
+        verified: Boolean(u.verified),
+        verified_type: u.verified_type || undefined,
+        statuses_count: u.counts?.posts ?? 0,
+        lang: null,
+        contributors_enabled: false,
+        is_translator: false,
+        is_translation_enabled: false,
+        profile_background_color: "F5F8FA",
+        profile_background_image_url: null,
+        profile_background_image_url_https: null,
+        profile_background_tile: false,
+        profile_image_url: avatar,
+        profile_image_url_https: avatar,
+        profile_banner_url: banner,
+        profile_link_color: "1DA1F2",
+        profile_sidebar_border_color: "C0DEED",
+        profile_sidebar_fill_color: "DDEEF6",
+        profile_text_color: "333333",
+        profile_use_background_image: true,
+        has_extended_profile: false,
+        default_profile: !u.avatar_url,
+        default_profile_image: !u.avatar_url,
+        following: Boolean(u.viewer?.following),
+        follow_request_sent: false,
+        followed_by: Boolean(u.viewer?.followed_by),
+        notifications: false,
+        muting: false,
+        blocking: false,
+        blocked_by: false,
+        can_dm: false,
+        translator_type: "none",
+        pinned_tweet_ids_str: [],
+        pronouns: u.pronouns || null,
+        xitter_url: u.url || `${XITTER_ORIGIN}/${u.screen_name}`,
+    };
+    cacheUser(legacy);
+    return legacy;
+}
 
-                    tweets.push(tweet);
-                } else if (e.entryId.startsWith("home-conversation-")) {
-                    let items = e.content.items;
+function xitterMediaToLegacy(mediaList, postUrl, textLen) {
+    if (!Array.isArray(mediaList) || mediaList.length === 0) return [];
+    return mediaList.map((m, idx) => {
+        const mediaId = String(m.id || idx + 1);
+        const mediaUrl = toAbsoluteUrl(m.url);
+        const posterUrl = m.poster_url ? toAbsoluteUrl(m.poster_url) : mediaUrl;
+        const w = Number(m.width) || 800;
+        const h = Number(m.height) || 600;
+        const isVideo = m.type === "video";
+        const isMp4Gif = m.type === "gif" && /\.(mp4|webm|m3u8)(\?|$)/i.test(mediaUrl);
+        const legacyType = isVideo ? "video" : isMp4Gif ? "animated_gif" : "photo";
+        const contentType = /\.webm(\?|$)/i.test(mediaUrl)
+            ? "video/webm"
+            : /\.m3u8(\?|$)/i.test(mediaUrl)
+                ? "application/x-mpegURL"
+                : "video/mp4";
 
-                    let pushTweets = [];
-                    for (let i = 0; i < items.length; i++) {
-                        let item = items[i];
-                        if (
-                            (item.entryId.startsWith("tweet-") || item.entryId.includes("-tweet-")) &&
-                            !item.entryId.includes("promoted")
-                        ) {
-                            let res = item.item.itemContent.tweet_results.result;
-                            let tweet = parseTweet(res);
-                            if (!tweet) continue;
-                            if (
-                                tweet.source &&
-                                (tweet.source.includes("Twitter for Advertisers") ||
-                                    tweet.source.includes("advertiser-interface"))
-                            )
-                                continue;
-                            if (tweet.user.blocking || tweet.user.muting) break;
-                            if (item.item.feedbackInfo) {
-                                tweet.feedback = item.item.feedbackInfo.feedbackKeys
-                                    .map(
-                                        (f) =>
-                                            data.data.home.home_timeline_urt.responseObjects.feedbackActions.find(
-                                                (a) => a.key === f
-                                            ).value
-                                    )
-                                    .filter((f) => f);
-                                if (tweet.feedback) {
-                                    tweet.feedbackMetadata =
-                                        item.item.feedbackInfo.feedbackMetadata;
-                                }
-                            }
-                            pushTweets.push(tweet);
-                        }
-                    }
-                    if(!seenHomeTweets[xhr.storage.user_id]) {
-                        seenHomeTweets[xhr.storage.user_id] = [];
-                    }
-                    for(let tweet of pushTweets) {
-                        if(xhr.storage.since_id && seenHomeTweets[xhr.storage.user_id].includes(tweet.id_str)) continue;
-                        seenHomeTweets[xhr.storage.user_id].push(tweet.id_str);
-                        tweets.push(tweet);
-                    }
-                }
-            }
-
-            if (tweets.length === 0) return tweets;
-
-            // i didn't know they return tweets unsorted???
-            tweets.sort(
-                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-            );
-            if(!seenHomeTweets[xhr.storage.user_id]) {
-                seenHomeTweets[xhr.storage.user_id] = [];
-            }
-            for(let tweet of tweets) {
-                if(seenHomeTweets[xhr.storage.user_id].includes(tweet.id_str)) continue;
-                seenHomeTweets[xhr.storage.user_id].push(tweet.id_str);
-            }
-
-            let bottomCursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            );
-            if (bottomCursor) {
-                cursors[`home-${xhr.storage.user_id}-${tweets[tweets.length - 1].id_str}`] =
-                    bottomCursor.content.value;
-            }
-            let topCursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-top-") ||
-                    e.entryId.startsWith("cursor-top-")
-            )?.content?.value;
-            if (topCursor) {
-                if(tweets[0]) cursors[`home-${xhr.storage.user_id}-${tweets[0].id_str}-top`] = topCursor;
-                if(tweets[1]) cursors[`home-${xhr.storage.user_id}-${tweets[1].id_str}-top`] = topCursor;
-            }
-
-            xhr.storage.data = tweets;
-
-            return tweets;
-        },
-    },
-    // List timeline
-    {
-        path: "/1.1/lists/statuses.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let variables = { count: 40, includePromotedContent: false };
-                let features = {"rweb_video_screen_enabled":false,"payments_enabled":false,"profile_label_improvements_pcf_label_in_post_enabled":true,"rweb_tipjar_consumption_enabled":true,"verified_phone_label_enabled":false,"creator_subscriptions_tweet_preview_api_enabled":true,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"premium_content_api_read_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"responsive_web_grok_analyze_button_fetch_trends_enabled":false,"responsive_web_grok_analyze_post_followups_enabled":true,"responsive_web_jetfuel_frame":true,"responsive_web_grok_share_attachment_enabled":true,"articles_preview_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"responsive_web_grok_show_grok_translated_post":false,"responsive_web_grok_analysis_button_from_backend":false,"creator_subscriptions_quote_tweet_preview_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":true,"responsive_web_grok_image_annotation_enabled":true,"responsive_web_grok_community_note_auto_translation_is_enabled":false,"responsive_web_enhance_cards_enabled":false};
-
-                let list_id = params.get("list_id");
-                let max_id = params.get("max_id");
-                let since_id = params.get("since_id");
-                if (max_id) {
-                    let bn = BigInt(params.get("max_id"));
-                    bn += BigInt(1);
-                    if (cursors[`list-${list_id}-${bn}`]) {
-                        variables.cursor = cursors[`list-${list_id}-${bn}`];
-                        xhr.storage.cursor = true;
-                    }
-                }
-                if (since_id) {
-                    let bn = BigInt(params.get("since_id"));
-                    if (cursors[`list-${list_id}-${bn}-top`]) {
-                        variables.cursor = cursors[`list-${list_id}-${bn}-top`];
-                        xhr.storage.cursor = true;
-                    }
-                }
-                variables.listId = list_id;
-                xhr.storage.list_id = list_id;
-                xhr.modUrl = `${NEW_API}/l411pL-GRg-AKo_a2rmYjg/ListLatestTweetsTimeline?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        openHandler: (xhr, method, url, async, username, password) => {
-            const list_id = xhr.storage.list_id;
-            if(!timings.list[list_id]) {
-                timings.list[list_id] = 0;
-            }
-            if(Date.now() - timings.list[list_id] < refreshInterval && xhr.storage.cursor) {
-                xhr.storage.cancelled = true;
-            } else {
-                xhr.open(method, url, async, username, password);
-                timings.list[list_id] = Date.now();
-            }
-        },
-        sendHandler: (xhr, data) => {
-            if(xhr.storage.cancelled) {
-                emulateResponse(xhr);
-            } else {
-                xhr.send(data);
-            }
-        },
-        afterRequest: (xhr) => {
-            if(xhr.storage.cancelled) {
-                return [];
-            }
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            let list = data?.data?.list?.tweets_timeline?.timeline?.instructions?.find(
-                (i) => i.type === "TimelineAddEntries"
-            );
-            if (!list) return [];
-            list = list.entries;
-            let tweets = [];
-            for (let e of list) {
-                if (e.entryId.startsWith("tweet-")) {
-                    let res = e.content.itemContent.tweet_results.result;
-                    let tweet = parseTweet(res);
-                    if (tweet) {
-                        tweets.push(tweet);
-                    }
-                } else if (e.entryId.startsWith("list-conversation-")) {
-                    let lt = e.content.items;
-                    for (let i = 0; i < lt.length; i++) {
-                        let t = lt[i];
-                        if (t.entryId.startsWith("tweet-") || t.entryId.includes("-tweet-")) {
-                            let res = t.item.itemContent.tweet_results.result;
-                            let tweet = parseTweet(res);
-                            if (!tweet) continue;
-                            tweets.push(tweet);
-                        }
-                    }
-                }
-            }
-
-            if (tweets.length === 0) return tweets;
-
-            tweets = tweets.filter(t => !t.user.muting && !t.user.blocking);
-
-            // i didn't know they return tweets unsorted???
-            tweets.sort(
-                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-            )
-
-            let bottomCursor = list.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            );
-            if (bottomCursor) {
-                cursors[`list-${xhr.storage.list_id}-${tweets[tweets.length - 1].id_str}`] =
-                    bottomCursor.content.value;
-            }
-            let topCursor = list.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-top-") ||
-                    e.entryId.startsWith("cursor-top-")
-            )?.content?.value;
-            if (topCursor) {
-                if(tweets[0]) cursors[`list-${xhr.storage.list_id}-${tweets[0].id_str}-top`] = topCursor;
-                if(tweets[1]) cursors[`list-${xhr.storage.list_id}-${tweets[1].id_str}-top`] = topCursor;
-            }
-
-            return tweets;
-        },
-    },
-    // User timeline
-    {
-        path: "/1.1/statuses/user_timeline.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let user_id = params.get("user_id");
-                let variables = {
-                    count: 20,
-                    includePromotedContent: false,
-                    withQuickPromoteEligibilityTweetFields: false,
-                    withVoice: true,
-                    withV2Timeline: true,
-                };
-                let features = {
-                    rweb_lists_timeline_redesign_enabled: false,
-                    responsive_web_graphql_exclude_directive_enabled: true,
-                    verified_phone_label_enabled: false,
-                    creator_subscriptions_tweet_preview_api_enabled: true,
-                    responsive_web_graphql_timeline_navigation_enabled: true,
-                    responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
-                    tweetypie_unmention_optimization_enabled: true,
-                    responsive_web_edit_tweet_api_enabled: true,
-                    graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
-                    view_counts_everywhere_api_enabled: true,
-                    longform_notetweets_consumption_enabled: true,
-                    responsive_web_twitter_article_tweet_consumption_enabled: false,
-                    tweet_awards_web_tipping_enabled: false,
-                    freedom_of_speech_not_reach_fetch_enabled: true,
-                    standardized_nudges_misinfo: true,
-                    tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
-                    longform_notetweets_rich_text_read_enabled: true,
-                    longform_notetweets_inline_media_enabled: true,
-                    responsive_web_media_download_video_enabled: false,
-                    responsive_web_enhance_cards_enabled: false,
-                };
-
-                if (!user_id) {
-                    variables.userId = getCurrentUserId();
-                } else {
-                    variables.userId = user_id;
-                }
-                let since_id = params.get("since_id");
-                let max_id = params.get("max_id");
-                if (max_id) {
-                    let bn = BigInt(params.get("max_id"));
-                    bn += BigInt(1);
-                    if (cursors[`${variables.userId}-${bn}`]) {
-                        variables.cursor = cursors[`${variables.userId}-${bn}`];
-                        xhr.storage.cursor = true;
-                    }
-                }
-                if (since_id) {
-                    let bn = BigInt(params.get("since_id"));
-                    if (cursors[`${variables.userId}-${bn}-top`]) {
-                        variables.cursor = cursors[`${variables.userId}-${bn}-top`];
-                        xhr.storage.cursor = true;
-                    }
-                }
-                xhr.storage.user_id = variables.userId;
-
-                xhr.modUrl = `${NEW_API}/wxoVeDnl0mP7VLhe6mTOdg/UserTweetsAndReplies?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            // delete xhr.modReqHeaders["x-act-as-user-id"];
-        },
-        openHandler: (xhr, method, url, async, username, password) => {
-            const user_id = xhr.storage.user_id;
-            if(!timings.user[user_id]) {
-                timings.user[user_id] = 0;
-            }
-            if(Date.now() - timings.user[user_id] < refreshInterval && xhr.storage.cursor) {
-                xhr.storage.cancelled = true;
-            } else {
-                xhr.open(method, url, async, username, password);
-                timings.user[user_id] = Date.now();
-            }
-        },
-        sendHandler: (xhr, data) => {
-            if(xhr.storage.cancelled) {
-                emulateResponse(xhr);
-            } else {
-                xhr.send(data);
-            }
-        },
-        afterRequest: (xhr) => {
-            if(xhr.storage.cancelled) {
-                return [];
-            }
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            let instructions = data?.data?.user?.result?.timeline_v2?.timeline?.instructions;
-            let entries = instructions?.find((e) => e.type === "TimelineAddEntries");
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-            let tweets = [];
-            for (let entry of entries) {
-                if (entry.entryId.startsWith("tweet-")) {
-                    let result = entry.content.itemContent.tweet_results.result;
-                    let tweet = parseTweet(result);
-                    if (tweet) {
-                        tweets.push(tweet);
-                    }
-                } else if (entry.entryId.startsWith("profile-conversation-")) {
-                    let items = entry.content.items;
-                    for (let i = 0; i < items.length; i++) {
-                        let item = items[i];
-                        let result = item.item.itemContent.tweet_results.result;
-                        if (item.entryId.startsWith("tweet-") || item.entryId.includes("-tweet-")) {
-                            let tweet = parseTweet(result);
-                            if (tweet && tweet.user.id_str === xhr.storage.user_id) {
-                                tweets.push(tweet);
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (tweets.length === 0) return tweets;
-
-            // i didn't know they return tweets unsorted???
-            tweets.sort(
-                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-            );
-
-            let bottomCursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            ).content.value;
-            if (bottomCursor) {
-                cursors[`${xhr.storage.user_id}-${tweets[tweets.length - 1].id_str}`] = bottomCursor;
-            }
-            let topCursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-top-") ||
-                    e.entryId.startsWith("cursor-top-")
-            )?.content?.value;
-            if (topCursor) {
-                if(tweets[0]) cursors[`${xhr.storage.user_id}-${tweets[0].id_str}-top`] = topCursor;
-                if(tweets[1]) cursors[`${xhr.storage.user_id}-${tweets[1].id_str}-top`] = topCursor;
-            }
-
-            let pinEntry = instructions.find((e) => e.type === "TimelinePinEntry");
-            if (
-                pinEntry &&
-                pinEntry.entry &&
-                pinEntry.entry.content &&
-                pinEntry.entry.content.itemContent
-            ) {
-                let result = pinEntry.entry.content.itemContent.tweet_results.result;
-                let pinnedTweet = parseTweet(result);
-                if (pinnedTweet) {
-                    let tweetTimes = tweets.map((t) => [
-                        t.id_str,
-                        new Date(t.created_at).getTime(),
-                    ]);
-                    tweetTimes.push([
-                        pinnedTweet.id_str,
-                        new Date(pinnedTweet.created_at).getTime(),
-                    ]);
-                    tweetTimes.sort((a, b) => b[1] - a[1]);
-                    let index = tweetTimes.findIndex((t) => t[0] === pinnedTweet.id_str);
-                    if (index !== tweets.length) {
-                        tweets.splice(index, 0, pinnedTweet);
-                    }
-                }
-            }
-
-            return tweets;
-        },
-    },
-    // Bookmarks timeline
-    {
-        path: "/1.1/statuses/bookmarks.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let variables = {
-                    "count": 40,
-                    "includePromotedContent":false
-                };
-                let features = {"graphql_timeline_v2_bookmark_timeline":true,"blue_business_profile_image_shape_enabled":true,"responsive_web_graphql_exclude_directive_enabled":true,"verified_phone_label_enabled":false,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"tweetypie_unmention_optimization_enabled":true,"vibe_api_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":false,"interactive_text_enabled":true,"responsive_web_text_conversations_enabled":false,"longform_notetweets_rich_text_read_enabled":true,"responsive_web_enhance_cards_enabled":false};
-
-                let max_id = params.get("max_id");
-                if (max_id) {
-                    let bn = BigInt(params.get("max_id"));
-                    bn += BigInt(1);
-                    if (cursors[`bookmarks-${bn}`]) {
-                        variables.cursor = cursors[`bookmarks-${bn}`];
-                    }
-                    if(bookmarkTimes[`${bn}`]) {
-                        xhr.storage.time = bookmarkTimes[`${bn}`];
-                    }
-                }
-
-                xhr.modUrl = `${NEW_API}/3OjEFzT2VjX-X7w4KYBJRg/Bookmarks?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            // delete xhr.modReqHeaders["x-act-as-user-id"];
-        },
-        // artificially slow down, because theres an invisible rate limit that gets hit after a few hours
-        responseHeaderOverride: {
-            "x-rate-limit-limit": (value) => {
-                return Math.floor(+value/5);
+        const entity = {
+            id: Number(mediaId) || idx + 1,
+            id_str: mediaId,
+            indices: [textLen, textLen],
+            media_url: isVideo ? posterUrl : mediaUrl,
+            media_url_https: isVideo ? posterUrl : mediaUrl,
+            url: mediaUrl,
+            display_url: (postUrl || mediaUrl).replace(/^https?:\/\//i, ""),
+            expanded_url: postUrl || mediaUrl,
+            type: legacyType,
+            sizes: {
+                thumb: { w: Math.min(w, 150), h: Math.min(h, 150), resize: "crop" },
+                small: { w: Math.min(w, 680), h: Math.min(h, 680), resize: "fit" },
+                medium: { w: Math.min(w, 1200), h: Math.min(h, 1200), resize: "fit" },
+                large: { w, h, resize: "fit" },
             },
-            "x-rate-limit-remaining": (value) => {
-                return Math.floor(+value/5);
-            },
+            ext_alt_text: m.alt_text || null,
+        };
+
+        if (isVideo || isMp4Gif) {
+            entity.video_info = {
+                aspect_ratio: [w, h],
+                duration_millis: 0,
+                variants: [
+                    {
+                        bitrate: 832000,
+                        content_type: contentType,
+                        url: mediaUrl,
+                    },
+                ],
+            };
+        }
+
+        return entity;
+    });
+}
+
+function buildCoreLegacyTweet(p, quotedMap) {
+    if (!p) return null;
+    cacheRawPost(p);
+
+    const idStr = String(p.id);
+    const author = xitterUserToLegacy(p.author) || {
+        id: 0,
+        id_str: "0",
+        name: "Unknown",
+        screen_name: "unknown",
+        profile_image_url: DEFAULT_AVATAR_URL,
+        profile_image_url_https: DEFAULT_AVATAR_URL,
+    };
+
+    const fullText = typeof p.text === "string" ? p.text : "";
+    const textCodePoints = Array.from(fullText).length;
+    const baseEntities = extractTextEntities(fullText);
+    const postUrl = p.url || `${XITTER_ORIGIN}/${author.screen_name}/status/${idStr}`;
+    const mediaEntities = xitterMediaToLegacy(p.media, postUrl, textCodePoints);
+
+    const entities = {
+        hashtags: baseEntities.hashtags,
+        symbols: baseEntities.symbols,
+        user_mentions: baseEntities.user_mentions,
+        urls: baseEntities.urls,
+    };
+    if (mediaEntities.length > 0) {
+        entities.media = mediaEntities;
+    }
+
+    const parentPost = p.reply_to ? postCache.get(String(p.reply_to)) : null;
+    const quoteIdStr = p.quote_of ? String(p.quote_of) : null;
+    const quotedRaw = quoteIdStr ? (quotedMap?.get(quoteIdStr) || postCache.get(quoteIdStr)) : null;
+    const quotedLegacy = quotedRaw && String(quotedRaw.id) !== idStr
+        ? buildCoreLegacyTweet(quotedRaw, null)
+        : null;
+
+    const rawSource = typeof p.source === "string" ? p.source.trim() : "";
+    const sourceHtml = rawSource
+        ? (/^<a\b/i.test(rawSource) ? rawSource : `<a href="${XITTER_ORIGIN}" rel="nofollow">${rawSource}</a>`)
+        : `<a href="${XITTER_ORIGIN}" rel="nofollow">Xitter</a>`;
+
+    const tweet = {
+        created_at: formatTwitterStyle(p.created_at),
+        id: Number(idStr) || 0,
+        id_str: idStr,
+        full_text: fullText,
+        text: fullText,
+        truncated: false,
+        display_text_range: [0, textCodePoints],
+        entities,
+        extended_entities: mediaEntities.length > 0 ? { media: mediaEntities } : undefined,
+        source: sourceHtml,
+        in_reply_to_status_id: p.reply_to ? Number(p.reply_to) : null,
+        in_reply_to_status_id_str: p.reply_to ? String(p.reply_to) : null,
+        in_reply_to_user_id: parentPost?.author?.id ? Number(parentPost.author.id) : null,
+        in_reply_to_user_id_str: parentPost?.author?.id ? String(parentPost.author.id) : null,
+        in_reply_to_screen_name: parentPost?.author?.screen_name || null,
+        user: author,
+        user_id: author.id,
+        user_id_str: author.id_str,
+        geo: null,
+        coordinates: null,
+        place: null,
+        contributors: null,
+        is_quote_status: Boolean(quoteIdStr),
+        quoted_status_id: quoteIdStr ? Number(quoteIdStr) : undefined,
+        quoted_status_id_str: quoteIdStr || undefined,
+        quoted_status: quotedLegacy || undefined,
+        retweet_count: p.counts?.reposts ?? 0,
+        favorite_count: p.counts?.likes ?? 0,
+        reply_count: p.counts?.replies ?? 0,
+        quote_count: p.counts?.quotes ?? 0,
+        bookmark_count: p.counts?.bookmarks ?? 0,
+        favorited: Boolean(p.viewer?.liked),
+        retweeted: Boolean(p.viewer?.reposted),
+        bookmarked: Boolean(p.viewer?.bookmarked),
+        possibly_sensitive: Boolean(p.sensitive),
+        lang: "en",
+        conversation_id_str: idStr,
+        conversation_id: Number(idStr) || 0,
+        conversation_muted: false,
+        ext: {
+            views: { r: { ok: { count: p.counts?.views ?? 0 } } },
         },
-        afterRequest: (xhr) => {
-            let data;
+    };
+
+    if (tweet.favorited && tweet.favorite_count === 0) tweet.favorite_count = 1;
+    if (tweet.retweeted && tweet.retweet_count === 0) tweet.retweet_count = 1;
+
+    return tweet;
+}
+
+function makeRepostId(postId, repostedAt) {
+    const ts = repostedAt ? new Date(repostedAt).getTime() : Date.now();
+    const safeTs = Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : Date.now();
+    const suffix = String(postId).replace(/\D/g, "").slice(-6).padStart(6, "0");
+    return `${safeTs}${suffix}`;
+}
+
+function xitterPostToLegacy(p, quotedMap, { unwrapRepost = false } = {}) {
+    if (!p) return null;
+    const core = buildCoreLegacyTweet(p, quotedMap);
+    if (!core) return null;
+
+    if (!unwrapRepost && p.reposted_by) {
+        const reposter = xitterUserToLegacy(p.reposted_by);
+        const wrapperId = makeRepostId(p.id, p.reposted_at || p.created_at);
+        const rtPrefix = `RT @${core.user.screen_name}: `;
+        const rtText = `${rtPrefix}${core.full_text}`;
+        return {
+            created_at: formatTwitterStyle(p.reposted_at || p.created_at),
+            id: Number(wrapperId) || core.id,
+            id_str: wrapperId,
+            full_text: rtText,
+            text: rtText,
+            truncated: false,
+            display_text_range: [0, Array.from(rtText).length],
+            entities: core.entities,
+            extended_entities: core.extended_entities,
+            source: core.source,
+            in_reply_to_status_id: null,
+            in_reply_to_status_id_str: null,
+            in_reply_to_user_id: null,
+            in_reply_to_user_id_str: null,
+            in_reply_to_screen_name: null,
+            user: reposter,
+            user_id: reposter.id,
+            user_id_str: reposter.id_str,
+            geo: null,
+            coordinates: null,
+            place: null,
+            contributors: null,
+            retweeted_status: core,
+            is_quote_status: core.is_quote_status,
+            quoted_status_id: core.quoted_status_id,
+            quoted_status_id_str: core.quoted_status_id_str,
+            quoted_status: core.quoted_status,
+            retweet_count: core.retweet_count,
+            favorite_count: core.favorite_count,
+            reply_count: core.reply_count,
+            quote_count: core.quote_count,
+            favorited: core.favorited,
+            retweeted: core.retweeted,
+            possibly_sensitive: core.possibly_sensitive,
+            lang: core.lang,
+            conversation_id_str: core.conversation_id_str,
+            conversation_id: core.conversation_id,
+            conversation_muted: false,
+            xitter_original_id: String(p.id),
+        };
+    }
+
+    return core;
+}
+
+const nativeFetch = window.fetch.bind(window);
+let authModalOpen = false;
+
+async function xitterApiFetch(path, { method = "GET", body = undefined, headers = {}, signal = undefined } = {}) {
+    const token = getXitterToken();
+    const reqHeaders = {
+        Accept: "application/json",
+        ...headers,
+    };
+    if (token) {
+        reqHeaders["Authorization"] = `Bearer ${token}`;
+    }
+
+    const res = await nativeFetch(`${XITTER_API}${path}`, {
+        method,
+        headers: reqHeaders,
+        body,
+        credentials: "omit",
+        signal,
+    });
+
+    const rateHeaders = {};
+    for (const h of ["x-rate-limit-limit", "x-rate-limit-remaining", "x-rate-limit-reset", "retry-after"]) {
+        const val = res.headers.get(h);
+        if (val !== null) rateHeaders[h] = val;
+    }
+
+    let json = null;
+    const text = await res.text();
+    if (text) {
+        try {
+            json = JSON.parse(text);
+        } catch (e) {
+            json = null;
+        }
+    }
+
+    if (res.status === 401 && typeof window.openXitterAuthModal === "function" && !authModalOpen) {
+        authModalOpen = true;
+        window.openXitterAuthModal({
+            required: false,
+            initialError: json?.error || "Your Xitter OAuth session expired or was revoked. Please sign in again.",
+        }).finally(() => {
+            authModalOpen = false;
+        });
+    }
+
+    return { ok: res.ok, status: res.status, statusText: res.statusText, json, text, headers: rateHeaders };
+}
+
+async function hydrateQuotes(posts, signal) {
+    const quotedMap = new Map();
+    if (!Array.isArray(posts) || posts.length === 0) return quotedMap;
+
+    const missingIds = [];
+    const seen = new Set();
+    for (const p of posts) {
+        if (!p?.quote_of) continue;
+        const qid = String(p.quote_of);
+        if (seen.has(qid)) continue;
+        seen.add(qid);
+        if (postCache.has(qid)) {
+            quotedMap.set(qid, postCache.get(qid));
+        } else {
+            missingIds.push(qid);
+        }
+    }
+
+    if (missingIds.length === 0) return quotedMap;
+
+    await Promise.all(
+        missingIds.slice(0, 15).map(async qid => {
             try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            // if (data.errors && data.errors[0]) {
-            //     return [];
-            // }
-            let instructions = data?.data?.bookmark_timeline_v2?.timeline?.instructions;
-            let entries = instructions?.find((e) => e.type === "TimelineAddEntries");
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-            let tweets = [];
-            for (let entry of entries) {
-                if (entry.entryId.startsWith("tweet-")) {
-                    let result = entry.content.itemContent.tweet_results.result;
-                    let tweet = parseTweet(result);
-                    if (tweet) {
-                        tweets.push(tweet);
-                    }
-                } else if (entry.entryId.startsWith("profile-conversation-")) {
-                    let items = entry.content.items;
-                    for (let i = 0; i < items.length; i++) {
-                        let item = items[i];
-                        let result = item.item.itemContent.tweet_results.result;
-                        if (item.entryId.startsWith("tweet-") || item.entryId.includes("-tweet-")) {
-                            let tweet = parseTweet(result);
-                            if (tweet && tweet.user.id_str === xhr.storage.user_id) {
-                                tweets.push(tweet);
-                            }
-                        }
-                    }
+                const res = await xitterApiFetch(`/posts/${encodeURIComponent(qid)}`, { signal });
+                if (res.ok && res.json?.data) {
+                    cacheRawPost(res.json.data);
+                    quotedMap.set(qid, res.json.data);
                 }
-            }
+            } catch (e) {}
+        })
+    );
 
-            if (tweets.length === 0) return tweets;
+    return quotedMap;
+}
 
-            for(let i = 0; i < tweets.length; i++) {
-                const tweet = tweets[i];
-                tweet.receiveTime = bookmarkTimes[tweet.id_str] ?? ((xhr.storage.time ?? Date.now()) - i);
-                bookmarkTimes[tweet.id_str] = tweet.receiveTime;
-            }
+function parseFormOrQueryBody(body) {
+    if (!body) return new URLSearchParams();
+    if (body instanceof URLSearchParams) return body;
+    if (typeof body === "string") return new URLSearchParams(body);
+    if (body instanceof FormData) {
+        const params = new URLSearchParams();
+        for (const [k, v] of body.entries()) {
+            if (typeof v === "string") params.append(k, v);
+        }
+        return params;
+    }
+    return new URLSearchParams();
+}
 
-            let cursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            ).content.value;
-            if (cursor) {
-                cursors[`bookmarks-${tweets[tweets.length - 1].id_str}`] = cursor;
-            }
-
-            return tweets;
-        },
-    },
-    // Notifications column
-    {
-        path: "/1.1/activity/about_me.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            const params = new URLSearchParams(xhr.modUrl);
-            const since_id = params.get("since_id");
-            const max_id = params.get("max_id");
-            const user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? params.get("user_id") ?? getCurrentUserId();
-            let cursor;
-            if(since_id && cursors[`notifications-${user_id}-top`]) {
-                cursor = cursors[`notifications-${user_id}-top`];
-            } else if(max_id && cursors[`notifications-${user_id}-bottom`]) {
-                cursor = cursors[`notifications-${user_id}-bottom`];
-            }
-
-            xhr.modUrl = `https://${location.hostname}/i/api/2/notifications/all.json?include_profile_interstitial_type=1&include_blocking=1&include_blocked_by=1&include_followed_by=1&include_want_retweets=1&include_mute_edge=1&include_can_dm=1&include_can_media_tag=1&include_ext_has_nft_avatar=1&include_ext_is_blue_verified=1&include_ext_verified_type=1&include_ext_profile_image_shape=1&skip_status=1&cards_platform=Web-12&include_cards=1&include_ext_alt_text=true&include_ext_limited_action_results=true&include_quote_count=true&include_reply_count=1&tweet_mode=extended&include_ext_views=true&include_entities=true&include_user_entities=true&include_ext_media_color=true&include_ext_media_availability=true&include_ext_sensitive_media_warning=true&include_ext_trusted_friends_metadata=true&send_error_codes=true&simple_quoted_tweet=true&count=20&requestContext=launch&ext=mediaStats%2ChighlightedLabel%2ChasNftAvatar%2CvoiceInfo%2CbirdwatchPivot%2CsuperFollowMetadata%2CunmentionInfo%2CeditControl${cursor ? `&cursor=${cursor}` : ''}`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.storage.user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? getCurrentUserId();
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = navigator.language.split("-")[0];
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            if(xhr.storage.notifications) {
-                return xhr.storage.notifications;
-            }
-            try {
-                const response = JSON.parse(xhr.responseText);
-                const entries = response.timeline.instructions.find((i) => i.addEntries).addEntries.entries;
-                const go = response.globalObjects;
-                const notifications = [];
-                for(let entry of entries) {
-                    try {
-                        if(entry.entryId.startsWith("notification-")) {
-                            const sortIndex = entry.sortIndex;
-                            const item = entry.content.item;
-                            const type = item.clientEventInfo.element;
-                            const notif = item.content.notification;
-    
-                            switch(type) {
-                                case "users_retweeted_your_retweet":
-                                case "users_retweeted_your_tweet":
-                                case "user_liked_multiple_tweets": 
-                                case "users_liked_your_retweet":
-                                case "users_liked_your_tweet": {
-                                    const nf = go.notifications[notif.id];
-                                    const actions = nf.template.aggregateUserActionsV1;
-                                    const users = actions.fromUsers.map(u => u.user.id);
-                                    const tweets = actions.targetObjects.map(t => t.tweet.id);
-                                    let i = 0;
-                                    for(const userId of users) {
-                                        for(const tweetId of tweets) {
-                                            const tweet = go.tweets[tweetId];
-                                            const user = go.users[userId];
-                                            const action = type === "users_retweeted_your_tweet" || type === "users_retweeted_your_retweet" ? "retweet" : "favorite";
-                                            if(!tweet || !user) continue;
-                                            const id = `${tweetId}-${userId}-${action}`;
-                                            if(seenNotifications.includes(id)) continue;
-                                            seenNotifications.push(id);
-                                            const notifSortIndex = +sortIndex - (i++);
-                                            tweet.user = go.users[tweet.user_id_str];
-                                            if(tweet.quoted_status_id_str) {
-                                                tweet.quoted_status = go.tweets[tweet.quoted_status_id_str];
-                                                tweet.quoted_status.user = go.users[tweet.quoted_status.user_id_str];
-                                            }
-    
-                                            const sources = [user];
-                                            const targets = [tweet];
-                                            const target_objects = [tweet];
-                                            notifications.push({
-                                                action,
-                                                created_at: formatTwitterStyle(new Date(notifSortIndex)),
-                                                max_position: notifSortIndex+"",
-                                                min_position: notifSortIndex+"",
-                                                sources,
-                                                sources_size: sources.length,
-                                                target_objects,
-                                                target_objects_size: target_objects.length,
-                                                targets,
-                                                targets_size: targets.length,
-                                            })
-                                        }
-                                    }
-                                    break;
-                                }
-                                case "user_mentioned_you":
-                                case "user_replied_to_your_tweet": 
-                                case "user_quoted_your_tweet":{
-                                    const tweetId = item.content.tweet.id;
-                                    const tweet = go.tweets[tweetId];
-                                    if(!tweet) continue;
-                                    tweet.user = go.users[tweet.user_id_str];
-                                    const type = item.clientEventInfo.element === "user_mentioned_you" ? "mention" : item.clientEventInfo.element === "user_replied_to_your_tweet" ? "reply" : "quote";
-                                    
-                                    const id = `${tweetId}-${tweet.user_id_str}-${type}`;
-                                    if(seenNotifications.includes(id)) continue;
-                                    seenNotifications.push(id);
-    
-                                    if(tweet.quoted_status_id_str) {
-                                        tweet.quoted_status = go.tweets[tweet.quoted_status_id_str];
-                                        tweet.quoted_status.user = go.users[tweet.quoted_status.user_id_str];
-                                    }
-                                    
-                                    notifications.push({
-                                        action: type,
-                                        created_at: formatTwitterStyle(new Date(+sortIndex)),
-                                        max_position: sortIndex+"",
-                                        min_position: sortIndex+"",
-                                        sources: [tweet.user],
-                                        sources_size: 1,
-                                        target_objects: [tweet],
-                                        target_objects_size: 1,
-                                        targets: [tweet],
-                                        targets_size: 1,
-                                    });
-                                    break;
-                                }
-                                case "follow_from_recommended_user":
-                                case "users_followed_you": {
-                                    const nf = go.notifications[notif.id];
-                                    const users = nf.template.aggregateUserActionsV1.fromUsers.map(u => u.user.id);
-                                    for(const userId of users) {
-                                        const user = go.users[userId];
-                                        if(!user) continue;
-                                        const id = `${userId}-follow`;
-                                        if(seenNotifications.includes(id)) continue;
-                                        seenNotifications.push(id);
-                                        notifications.push({
-                                            action: "follow",
-                                            created_at: formatTwitterStyle(new Date(+sortIndex)),
-                                            max_position: sortIndex+"",
-                                            min_position: sortIndex+"",
-                                            sources: [user],
-                                            sources_size: 1,
-                                            target_objects: [user],
-                                            target_objects_size: 1,
-                                            targets: [user],
-                                            targets_size: 1
-                                        });
-                                    }
-                                    break;
-                                }
-                                case "generic_login_notification":
-                                case "generic_acid_notification":
-                                case "generic_safety_label_added":
-                                    break;
-                                default:
-                                    console.warn(`Unknown notification type: ${type}`);
-                            }
-                        }
-                    } catch (e) {
-                        console.error(`Error parsing notification`, JSON.stringify(entry));
-                    }
-                }
-                xhr.storage.notifications = notifications;
-                const cursorTop = entries.find(
-                    (e) =>
-                        e.entryId.startsWith("sq-cursor-top-") ||
-                        e.entryId.startsWith("cursor-top-")
-                )?.content?.operation?.cursor?.value;
-                if(cursorTop) {
-                    cursors[`notifications-${xhr.storage.user_id}-top`] = cursorTop;
-                }
-                const cursorBottom = entries.find(
-                    (e) =>
-                        e.entryId.startsWith("sq-cursor-bottom-") ||
-                        e.entryId.startsWith("cursor-bottom-")
-                )?.content?.operation?.cursor?.value;
-                if(cursorBottom) {
-                    cursors[`notifications-${xhr.storage.user_id}-bottom`] = cursorBottom;
-                }
-                return notifications;
-            } catch (e) {
-                console.error(`Error parsing notifications`, e);
-                return [];
-            }
-        },
-    },
-    // Mentions timeline
-    {
-        path: "/1.1/statuses/mentions_timeline.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            const params = new URLSearchParams(xhr.modUrl);
-            const since_id = params.get("since_id");
-            const max_id = params.get("max_id");
-            const user_id = xhr.modReqHeaders["x-act-as-user-id"] ?? params.get("user_id") ?? getCurrentUserId();
-            xhr.storage.user_id = user_id;
-            let cursor;
-            if(since_id && cursors[`mentions-${user_id}-top`]) {
-                cursor = cursors[`mentions-${user_id}-top`];
-            } else if(max_id && cursors[`mentions-${user_id}-bottom`]) {
-                cursor = cursors[`mentions-${user_id}-bottom`];
-            }
-
-            xhr.modUrl = `https://${location.hostname}/i/api/2/notifications/mentions.json?include_profile_interstitial_type=1&include_blocking=1&include_blocked_by=1&include_followed_by=1&include_want_retweets=1&include_mute_edge=1&include_can_dm=1&include_can_media_tag=1&include_ext_has_nft_avatar=1&include_ext_is_blue_verified=1&include_ext_verified_type=1&include_ext_profile_image_shape=1&skip_status=1&cards_platform=Web-12&include_cards=1&include_ext_alt_text=true&include_ext_limited_action_results=true&include_quote_count=true&include_reply_count=1&tweet_mode=extended&include_ext_views=true&include_entities=true&include_user_entities=true&include_ext_media_color=true&include_ext_media_availability=true&include_ext_sensitive_media_warning=true&include_ext_trusted_friends_metadata=true&send_error_codes=true&simple_quoted_tweet=true&count=20&requestContext=launch&ext=mediaStats%2ChighlightedLabel%2ChasNftAvatar%2CvoiceInfo%2CbirdwatchPivot%2CsuperFollowMetadata%2CunmentionInfo%2CeditControl${cursor ? `&cursor=${cursor}` : ''}`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            try {
-                const response = JSON.parse(xhr.responseText);
-                const entries = response.timeline.instructions.find((i) => i.addEntries).addEntries.entries;
-                const go = response.globalObjects;
-                const tweets = [];
-                for(let entry of entries) {
-                    if(entry.entryId.startsWith("notification-")) {
-                        const sortIndex = entry.sortIndex;
-                        const item = entry.content.item;
-                        const type = item.clientEventInfo.element;
-
-                        switch(type) {
-                            case "user_mentioned_you":
-                            case "user_replied_to_your_tweet": 
-                            case "user_quoted_your_tweet":{
-                                const tweetId = item.content.tweet.id;
-                                const tweet = go.tweets[tweetId];
-                                if(!tweet) continue;
-                                tweet.user = go.users[tweet.user_id_str];
-
-                                if(tweet.quoted_status_id_str) {
-                                    tweet.quoted_status = go.tweets[tweet.quoted_status_id_str];
-                                    tweet.quoted_status.user = go.users[tweet.quoted_status.user_id_str];
-                                }
-                                
-                                tweets.push(tweet);
-                                break;
-                            }
-                        }
-                    }
-                }
-                const cursorTop = entries.find(
-                    (e) =>
-                        e.entryId.startsWith("sq-cursor-top-") ||
-                        e.entryId.startsWith("cursor-top-")
-                )?.content?.operation?.cursor?.value;
-                if(cursorTop) {
-                    cursors[`mentions-${xhr.storage.user_id}-top`] = cursorTop;
-                }
-                const cursorBottom = entries.find(
-                    (e) =>
-                        e.entryId.startsWith("sq-cursor-bottom-") ||
-                        e.entryId.startsWith("cursor-bottom-")
-                )?.content?.operation?.cursor?.value;
-                if(cursorBottom) {
-                    cursors[`mentions-${xhr.storage.user_id}-bottom`] = cursorBottom;
-                }
-                
-                return tweets;
-            } catch (e) {
-                console.error(`Error parsing mentions`, e);
-                return [];
+function filterNewerThanSinceId(tweets, sinceId, feedKey) {
+    const seen = feedKey ? (seenFeedIds[feedKey] ||= new Set()) : null;
+    let out = tweets;
+    if (sinceId) {
+        const idx = tweets.findIndex(t => t.id_str === sinceId);
+        if (idx !== -1) {
+            out = tweets.slice(0, idx);
+        } else if (seen) {
+            out = tweets.filter(t => !seen.has(t.id_str));
+        }
+    }
+    if (seen) {
+        for (const t of tweets) {
+            seen.add(t.id_str);
+            if (seen.size > 1000) {
+                seen.delete(seen.values().next().value);
             }
         }
-    },
-    // User likes timeline
+    }
+    return out;
+}
+
+function lookupCursorForMaxId(prefix, maxId) {
+    if (!maxId) return null;
+    if (cursors[`${prefix}-${maxId}`]) return cursors[`${prefix}-${maxId}`];
+    try {
+        const plusOne = (BigInt(maxId) + BigInt(1)).toString();
+        if (cursors[`${prefix}-${plusOne}`]) return cursors[`${prefix}-${plusOne}`];
+    } catch (e) {}
+    return null;
+}
+
+function storeCursorForTail(prefix, tweets, nextCursor) {
+    if (!nextCursor || !Array.isArray(tweets) || tweets.length === 0) return;
+    const lastId = tweets[tweets.length - 1]?.id_str;
+    if (lastId) {
+        cursors[`${prefix}-${lastId}`] = nextCursor;
+    }
+}
+
+function extractPostIdFromUrl(urlStr) {
+    if (!urlStr || typeof urlStr !== "string") return null;
+    const m = urlStr.match(/\/status(?:es)?\/(\d{1,19})\b/);
+    return m ? m[1] : null;
+}
+
+function xitterErrorToTwitter(res) {
+    const msg = res?.json?.error || res?.statusText || "Request failed";
+    return {
+        status: res?.status || 500,
+        body: { errors: [{ code: res?.status || 131, message: msg }] },
+        headers: res?.headers || {},
+    };
+}
+
+function buildDeciderPayload() {
+    return {
+        decider: {
+            tweetdeck_subsequent_follows: true,
+            scheduler_write: true,
+            in_reply_to_indicator: true,
+            enable_cors_firefox: true,
+            create_moment: true,
+            simplified_edit_collection_flow: true,
+            suggest_refresh: true,
+            poll_streamed_feed_favorites: true,
+            disable_oauth_echo: true,
+            scheduler_read_visible: true,
+            upload_big_gifs: true,
+            cookie_force_migrate: true,
+            action_retweeted_retweet: true,
+            native_animated_gifs: true,
+            touchdeck_sidebar_v2: true,
+            account_settings_join_team_flow: true,
+            enable_rewrite_columns: true,
+            touchdeck_font_size_v2: true,
+            touchdeck_search_v2: true,
+            disable_typeahead_search_with_feather_v2: true,
+            dataminr_proxied_auth_flow: true,
+            disable_streaming: true,
+            abuse_emergency_filter_info: true,
+            poll_streamed_feed_home: true,
+            compose_quoted_tweet_as_attachment: true,
+            send_twitter_auth_type_header: true,
+            dataminr: true,
+            heartfave_animation: true,
+            touchdeck_column_options_v2: true,
+            tweets_emoji: true,
+            column_unread_bar: true,
+            with_video_upload: true,
+            continuous_pipeline_staging: true,
+            universal_search_timelines: true,
+            machine_translated_tweets: false,
+            hashflags: true,
+            scheduler_read_background: true,
+            cookie_streaming: true,
+            poll_streamed_feed_usertweets: true,
+            faster_notifications: true,
+            disable_scheduled_messages: true,
+            streamed_chirp_lookup_metrics: true,
+            tweet_up_to_four_images: true,
+            sample_failed_requests: false,
+            iq_tweets: true,
+            add_column_by_url_query_param: true,
+            use_twitter_api_sync: true,
+            track_search_engagement: true,
+            quote_tweet_read: true,
+            cookie_access_tweetdeck: true,
+            account_settings_redesign: true,
+            windows_migration_logged_in_2: true,
+            tweetstorms: true,
+            action_favorited_retweet: true,
+            tweetdeck_subsequent_likes: true,
+            touchdeck_tweet_controls_v3: true,
+            trends_tailored: false,
+            live_video_timelines: true,
+            slow_collection_refresh: true,
+            fetch_entire_blocklist: false,
+            report_flow_iframe: true,
+            tweet_hide_suffix: true,
+            windows_migration_warning_2: true,
+            version_poll_force_upgrade: false,
+            quote_tweet_write: true,
+            poll_cards_enabled: true,
+            version_poll: false,
+            migrate_chrome_app_session_to_web: true,
+            add_account: true,
+            disable_quote_tweet_unavailable_msg: true,
+            convert_new_oauth_account_to_contributor: true,
+            iq_rts: true,
+            migrate_mac_app_session_to_web_gt_3_9_482: true,
+            enable_cors_2: true,
+            windows_migration_logged_out_2: true,
+            simplified_replies: true,
+            scheduler_write_media: true,
+            multi_photo_media_grid: true,
+            touchdeck_modals_v2: true,
+            non_destructive_chirp_rerender: true,
+            touchdeck_dropdowns_v2: true,
+            umf_prompts: true,
+            cramming: true,
+            trends_regional: false,
+            cookie_td_cookie_migration: true,
+            universal_search_timelines_by_id: true,
+            add_account_via_xauth_2: true,
+            native_video: true,
+            chirp_lateness_metric: true,
+            upload_use_sru: true,
+            mute_conversation: true,
+            action_quoted_tweet: true,
+            dm_rounded_avatars: true,
+            compose_character_limit_do_not_count_attachments: true,
+            touchdeck_compose_v2: true,
+            autocomplete_remote_sources: true,
+            cards_enabled_detail_view: true,
+        },
+    };
+}
+
+function toLegacyMediaProcessing(d) {
+    const out = {
+        media_id: Number(d.media_id) || 0,
+        media_id_string: String(d.media_id),
+        expires_after_secs: d.expires_after_secs ?? 3600,
+    };
+    if (d.processing && d.processing !== "succeeded") {
+        out.processing_info = {
+            state: d.processing,
+            ...(d.check_after_secs !== undefined ? { check_after_secs: d.check_after_secs } : { check_after_secs: 1 }),
+            ...(d.progress_percent !== undefined ? { progress_percent: d.progress_percent } : {}),
+            ...(d.error ? { error: { code: 1, name: "InvalidMedia", message: String(d.error) } } : {}),
+        };
+    } else if (d.processing === "succeeded") {
+        out.processing_info = { state: "succeeded" };
+    }
+    return out;
+}
+
+const apiRoutes = [
+    // Verify credentials -> GET /api/v1/me
     {
-        path: "/1.1/favorites/list.json",
         method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let user_id = params.get("user_id") ?? getCurrentUserId();
-                let variables = {
-                    "userId": user_id,
-                    "count": 50,
-                    "includePromotedContent": false,
-                    "withSuperFollowsUserFields": true,
-                    "withDownvotePerspective": false,
-                    "withReactionsMetadata": false,
-                    "withReactionsPerspective": false,
-                    "withSuperFollowsTweetFields": true,
-                    "withClientEventToken": false,
-                    "withBirdwatchNotes": false,
-                    "withVoice": true,
-                    "withV2Timeline": true
-                };
-                let features = {
-                    "dont_mention_me_view_api_enabled": true,
-                    "interactive_text_enabled": true,
-                    "responsive_web_uc_gql_enabled": false,
-                    "vibe_tweet_context_enabled": false,
-                    "responsive_web_edit_tweet_api_enabled": false,
-                    "standardized_nudges_misinfo": false,
-                    "responsive_web_enhance_cards_enabled": false
-                };
-
-                let max_id = params.get("max_id");
-                if (max_id) {
-                    let bn = BigInt(params.get("max_id"));
-                    bn += BigInt(1);
-                    if (cursors[`${variables.userId}-${bn}-likes`]) {
-                        variables.cursor = cursors[`${variables.userId}-${bn}-likes`];
-                    }
-                }
-                xhr.storage.user_id = variables.userId;
-
-                xhr.modUrl = `${NEW_API}/vni8vUvtZvJoIsl49VPudg/Likes?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            // delete xhr.modReqHeaders["x-act-as-user-id"];
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            // if (data.errors && data.errors[0]) {
-            //     return [];
-            // }
-            let instructions = data?.data?.user?.result?.timeline_v2?.timeline?.instructions;
-            let entries = instructions?.find((e) => e.type === "TimelineAddEntries");
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-
-            let tweets = entries
-                .filter(e => e.entryId.startsWith('tweet-') && e.content.itemContent.tweet_results.result)
-                .map(e => parseTweet(e.content.itemContent.tweet_results.result))
-                .filter(e => e);
-
-            if (tweets.length === 0) return tweets;
-
-            let cursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            ).content.value;
-            if (cursor) {
-                cursors[`${xhr.storage.user_id}-${tweets[tweets.length - 1].id_str}-likes`] = cursor;
-            }
-
-            // i didn't know they return tweets unsorted???
-            tweets.sort(
-                (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-            );
-
-            return tweets;
-        },
-    },
-    // Liking / unliking
-    {
-        path: /\/1\.1\/favorites\/.*\.json/,
-        method: "POST",
-        beforeRequest: (xhr) => {
-            const isFavorite = xhr.modUrl.includes("create.json");
-            xhr.storage.isFavorite = isFavorite;
-
-            xhr.modUrl = isFavorite ? 
-                `https://${location.hostname}/i/api/graphql/lI07N6Otwv1PhnEgXILM7A/FavoriteTweet` : 
-                `https://${location.hostname}/i/api/graphql/ZYKSe-w7KEslx3JhSIk5LA/UnfavoriteTweet`;
-        },
-        sendHandler: (xhr, data) => {
-            const tweet_id = new URLSearchParams(data).get("id");
-            xhr.send(JSON.stringify({"variables":{"tweet_id":tweet_id},"queryId":xhr.storage.isFavorite ? "lI07N6Otwv1PhnEgXILM7A" : "ZYKSe-w7KEslx3JhSIk5LA"}));
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            return {};
-        },
-    },
-    // Collections
-    {
-        path: /\/1\.1\/collections\/.*\.json/,
-        method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            xhr._status = 404;
-            return "";
-        },
-    },
-    {
-        path: /\/1\.1\/collections\/.*\.json/,
-        method: "POST",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            xhr._status = 404;
-            return "";
-        },
-    },
-    // User profile
-    {
-        path: "/1.1/users/show.json",
-        method: "GET",
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-    },
-    // Search
-    {
-        path: "/1.1/search/universal.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let variables = {
-                    rawQuery: params.get("q"),
-                    count: 20,
-                    querySource: "typed_query",
-                    product: "Latest",
-                };
-                let features = {"responsive_web_graphql_exclude_directive_enabled":true,"verified_phone_label_enabled":false,"creator_subscriptions_tweet_preview_api_enabled":true,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"tweetypie_unmention_optimization_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"rweb_video_timestamps_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":true,"responsive_web_enhance_cards_enabled":false};
-
-                xhr.storage.query = variables.rawQuery;
-                xhr.storage.cursor = params.get("since_id");
-                xhr.modUrl = `${NEW_API}/l0dLMlz_fHji3FT8AfrvxA/SearchTimeline?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        openHandler: (xhr, method, url, async, username, password) => {
-            if(!timings.search[xhr.storage.query]) {
-                timings.search[xhr.storage.query] = 0;
-            }
-            if(Date.now() - timings.search[xhr.storage.query] < 60000*1.5 && xhr.storage.cursor) {
-                xhr.storage.cancelled = true;
-            } else {
-                xhr.open(method, url, async, username, password);
-                timings.search[xhr.storage.query] = Date.now();
-            }
-        },
-        sendHandler: (xhr, data) => {
-            if(xhr.storage.cancelled) {
-                emulateResponse(xhr);
-            } else {
-                xhr.send(data);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            if(xhr.storage.cancelled) {
-                return [];
-            }
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            // if (data.errors && data.errors[0]) {
-            //     return [];
-            // }
-            let instructions = data?.data?.search_by_raw_query?.search_timeline?.timeline?.instructions;
-            let entries = instructions?.find((i) => i.entries);
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-            let res = [];
-            for (let entry of entries) {
-                if (entry.entryId.startsWith("sq-I-t-") || entry.entryId.startsWith("tweet-")) {
-                    let result = entry.content.itemContent.tweet_results.result;
-
-                    if (entry.content.itemContent.promotedMetadata) {
-                        continue;
-                    }
-                    let tweet = parseTweet(result);
-                    if (!tweet) {
-                        continue;
-                    }
-                    res.push(tweet);
-                }
-            }
-            let cursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            );
-            if (cursor) {
-                cursor = cursor.content.value;
-            } else {
-                cursor = instructions.find(
-                    (e) =>
-                        e.entry_id_to_replace &&
-                        (e.entry_id_to_replace.startsWith("sq-cursor-bottom-") ||
-                            e.entry_id_to_replace.startsWith("cursor-bottom-"))
-                );
-                if (cursor) {
-                    cursor = cursor.entry.content.value;
-                } else {
-                    cursor = null;
-                }
-            }
-
-            return {
-                metadata: {
-                    cursor,
-                    refresh_interval_in_sec: 30,
-                },
-                modules: res.map((t) => ({ status: { data: t } })),
-            };
-        },
-    },
-    // User search
-    {
-        path: "/1.1/users/search.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            try {
-                let url = new URL(xhr.modUrl);
-                let params = new URLSearchParams(url.search);
-                let variables = {
-                    rawQuery: params.get("q"),
-                    count: 20,
-                    querySource: "typed_query",
-                    product: "People",
-                };
-                let features = {
-                    rweb_lists_timeline_redesign_enabled: false,
-                    responsive_web_graphql_exclude_directive_enabled: true,
-                    verified_phone_label_enabled: false,
-                    creator_subscriptions_tweet_preview_api_enabled: true,
-                    responsive_web_graphql_timeline_navigation_enabled: true,
-                    responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
-                    tweetypie_unmention_optimization_enabled: true,
-                    responsive_web_edit_tweet_api_enabled: true,
-                    graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
-                    view_counts_everywhere_api_enabled: true,
-                    longform_notetweets_consumption_enabled: true,
-                    responsive_web_twitter_article_tweet_consumption_enabled: false,
-                    tweet_awards_web_tipping_enabled: false,
-                    freedom_of_speech_not_reach_fetch_enabled: true,
-                    standardized_nudges_misinfo: true,
-                    tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
-                    longform_notetweets_rich_text_read_enabled: true,
-                    longform_notetweets_inline_media_enabled: true,
-                    responsive_web_media_download_video_enabled: false,
-                    responsive_web_enhance_cards_enabled: false,
-                };
-
-                xhr.modUrl = `${NEW_API}/nK1dw4oV3k4w5TdtcAdSww/SearchTimeline?${generateParams(
-                    features,
-                    variables
-                )}`;
-            } catch (e) {
-                console.error(e);
-            }
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return [];
-            }
-            if (data.errors && data.errors[0]) {
-                return [];
-            }
-            let instructions = data.data.search_by_raw_query.search_timeline.timeline.instructions;
-            let entries = instructions.find((i) => i.entries);
-            if (!entries) {
-                return [];
-            }
-            entries = entries.entries;
-            let res = [];
-            for (let entry of entries) {
-                if (entry.entryId.startsWith("sq-I-u-") || entry.entryId.startsWith("user-")) {
-                    let result = entry.content.itemContent.user_results.result;
-                    if (!result || !result.legacy) {
-                        console.log("Bug: no user", entry);
-                        continue;
-                    }
-                    let user = result.legacy;
-                    user.id_str = result.rest_id;
-                    res.push(user);
-                }
-            }
-            let cursor = entries.find(
-                (e) =>
-                    e.entryId.startsWith("sq-cursor-bottom-") ||
-                    e.entryId.startsWith("cursor-bottom-")
-            );
-            if (cursor) {
-                cursor = cursor.content.value;
-            } else {
-                cursor = instructions.find(
-                    (e) =>
-                        e.entry_id_to_replace &&
-                        (e.entry_id_to_replace.startsWith("sq-cursor-bottom-") ||
-                            e.entry_id_to_replace.startsWith("cursor-bottom-"))
-                );
-                if (cursor) {
-                    cursor = cursor.entry.content.value;
-                } else {
-                    cursor = null;
-                }
-            }
-
-            return res;
-        },
-    },
-    // Tweet creation
-    {
-        path: "/1.1/statuses/update.json",
-        method: "POST",
-        beforeRequest: (xhr) => {
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/oB-5XsHNAbjvARJEc8CZFw/CreateTweet`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        beforeSendBody: (xhr, body) => {
-            let params = Object.fromEntries(new URLSearchParams(body));
-            let variables = {
-                tweet_text: params.status,
-                media: {
-                    media_entities: [],
-                    possibly_sensitive: false,
-                },
-                semantic_annotation_ids: [],
-                dark_request: false,
-            };
-            if (params.in_reply_to_status_id) {
-                variables.reply = {
-                    in_reply_to_tweet_id: params.in_reply_to_status_id,
-                    exclude_reply_user_ids: [],
-                };
-                if (params.exclude_reply_user_ids) {
-                    variables.reply.exclude_reply_user_ids =
-                        params.exclude_reply_user_ids.split(",");
-                }
-            }
-            if (params.media_ids) {
-                variables.media.media_entities = params.media_ids
-                    .split(",")
-                    .map((id) => ({ media_id: id, tagged_users: [] }));
-            }
-            if (params.attachment_url) {
-                variables.attachment_url = params.attachment_url;
-            }
-
-            return JSON.stringify({
-                variables,
-                features: {"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"tweetypie_unmention_optimization_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"tweet_awards_web_tipping_enabled":false,"creator_subscriptions_quote_tweet_preview_enabled":false,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":true,"articles_preview_enabled":true,"rweb_video_timestamps_enabled":true,"rweb_tipjar_consumption_enabled":true,"responsive_web_graphql_exclude_directive_enabled":true,"verified_phone_label_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"responsive_web_graphql_skip_user_profile_image_extensions_enabled":false,"responsive_web_graphql_timeline_navigation_enabled":true,"responsive_web_enhance_cards_enabled":false},
-                queryId: "oB-5XsHNAbjvARJEc8CZFw",
-            });
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return {};
-            }
-            if (data.errors && data.errors[0]) {
-                return {};
-            }
-            let tweet = parseTweet(data.data.create_tweet.tweet_results.result);
-            return tweet;
-        },
-    },
-    // Retweeting
-    {
-        path: /\/1.1\/statuses\/retweet\/(\d+).json/,
-        method: "POST",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.pathname.match(
-                /\/1.1\/statuses\/retweet\/(\d+).json/
-            )[1];
-            xhr.storage.retweeter = getCurrentUserId();
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/ojPdsZsimiJrUGLR1sjUtA/CreateRetweet`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] = PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            if (xhr.modReqHeaders["x-act-as-user-id"]) {
-                xhr.storage.retweeter = xhr.modReqHeaders["x-act-as-user-id"];
-            }
-        },
-        beforeSendBody: (xhr, body) => {
-            return JSON.stringify({
-                variables: {
-                    tweet_id: xhr.storage.tweet_id,
-                    dark_request: false,
-                },
-                queryId: "ojPdsZsimiJrUGLR1sjUtA",
-            });
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return {};
-            }
-            if (data.errors && data.errors[0]) {
-                return {};
-            }
-            let res = data.data.create_retweet.retweet_results.result;
-            let tweet = res.legacy;
-            tweet.id_str = res.rest_id;
-            if (!tweet.user) {
-                tweet.user = {
-                    id_str: xhr.storage.retweeter,
-                };
-            }
-            return tweet;
-        },
-    },
-    // Unretweeting
-    {
-        path: /\/1.1\/statuses\/unretweet\/(\d+).json/,
-        method: "POST",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.pathname.match(
-                /\/1.1\/statuses\/unretweet\/(\d+).json/
-            )[1];
-            xhr.storage.retweeter = getCurrentUserId();
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/iQtK4dl5hBmXewYZuEOKVw/DeleteRetweet`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-            if (xhr.modReqHeaders["x-act-as-user-id"]) {
-                xhr.storage.retweeter = xhr.modReqHeaders["x-act-as-user-id"];
-            }
-        },
-        beforeSendBody: (xhr, body) => {
-            return JSON.stringify({
-                variables: { source_tweet_id: xhr.storage.tweet_id, dark_request: false },
-                queryId: "iQtK4dl5hBmXewYZuEOKVw",
-            });
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return {};
-            }
-            if (data.errors && data.errors[0]) {
-                return {};
-            }
-            let res = data.data.unretweet.source_tweet_results.result;
-            let tweet = res.legacy;
-            tweet.id_str = res.rest_id;
-            if (!tweet.user) {
-                tweet.user = {
-                    id_str: xhr.storage.retweeter,
-                };
-            }
-            return tweet;
-        },
-    },
-    // Getting tweet details
-    {
-        path: /\/1.1\/statuses\/show\/(\d+).json/,
-        method: "GET",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.pathname.match(
-                /\/1.1\/statuses\/show\/(\d+).json/
-            )[1];
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/KwGBbJZc6DBx8EKmyQSP7g/TweetDetail?variables=${encodeURIComponent(
-                JSON.stringify({
-                    focalTweetId: xhr.storage.tweet_id,
-                    with_rux_injections: false,
-                    includePromotedContent: false,
-                    withCommunity: true,
-                    withQuickPromoteEligibilityTweetFields: true,
-                    withBirdwatchNotes: true,
-                    withVoice: true,
-                    withV2Timeline: true,
-                })
-            )}&features=${encodeURIComponent(
-                JSON.stringify({
-                    rweb_lists_timeline_redesign_enabled: false,
-                    blue_business_profile_image_shape_enabled: true,
-                    responsive_web_graphql_exclude_directive_enabled: true,
-                    verified_phone_label_enabled: false,
-                    creator_subscriptions_tweet_preview_api_enabled: false,
-                    responsive_web_graphql_timeline_navigation_enabled: true,
-                    responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
-                    tweetypie_unmention_optimization_enabled: true,
-                    vibe_api_enabled: true,
-                    responsive_web_edit_tweet_api_enabled: true,
-                    graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
-                    view_counts_everywhere_api_enabled: true,
-                    longform_notetweets_consumption_enabled: true,
-                    tweet_awards_web_tipping_enabled: false,
-                    freedom_of_speech_not_reach_fetch_enabled: true,
-                    standardized_nudges_misinfo: true,
-                    tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: false,
-                    interactive_text_enabled: true,
-                    responsive_web_text_conversations_enabled: false,
-                    longform_notetweets_rich_text_read_enabled: true,
-                    longform_notetweets_inline_media_enabled: false,
-                    responsive_web_enhance_cards_enabled: false,
-                })
-            )}`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return {};
-            }
-            if (data.errors && data.errors[0]) {
-                return {};
-            }
-            let ic = data.data.threaded_conversation_with_injections_v2.instructions
-                .find((i) => i.type === "TimelineAddEntries")
-                .entries.find((e) => e.entryId === `tweet-${xhr.storage.tweet_id}`)
-                .content.itemContent;
-            let res = ic.tweet_results.result;
-            let tweet = parseTweet(res);
-            return tweet;
-        },
-    },
-    {
-        path: "/1.1/statuses/show.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.searchParams.get("id");
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/KwGBbJZc6DBx8EKmyQSP7g/TweetDetail?variables=${encodeURIComponent(
-                JSON.stringify({
-                    focalTweetId: xhr.storage.tweet_id,
-                    with_rux_injections: false,
-                    includePromotedContent: false,
-                    withCommunity: true,
-                    withQuickPromoteEligibilityTweetFields: true,
-                    withBirdwatchNotes: true,
-                    withVoice: true,
-                    withV2Timeline: true,
-                })
-            )}&features=${encodeURIComponent(
-                JSON.stringify({
-                    rweb_lists_timeline_redesign_enabled: false,
-                    blue_business_profile_image_shape_enabled: true,
-                    responsive_web_graphql_exclude_directive_enabled: true,
-                    verified_phone_label_enabled: false,
-                    creator_subscriptions_tweet_preview_api_enabled: false,
-                    responsive_web_graphql_timeline_navigation_enabled: true,
-                    responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
-                    tweetypie_unmention_optimization_enabled: true,
-                    vibe_api_enabled: true,
-                    responsive_web_edit_tweet_api_enabled: true,
-                    graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
-                    view_counts_everywhere_api_enabled: true,
-                    longform_notetweets_consumption_enabled: true,
-                    tweet_awards_web_tipping_enabled: false,
-                    freedom_of_speech_not_reach_fetch_enabled: true,
-                    standardized_nudges_misinfo: true,
-                    tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: false,
-                    interactive_text_enabled: true,
-                    responsive_web_text_conversations_enabled: false,
-                    longform_notetweets_rich_text_read_enabled: true,
-                    longform_notetweets_inline_media_enabled: false,
-                    responsive_web_enhance_cards_enabled: false,
-                })
-            )}`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return {};
-            }
-            if (data.errors && data.errors[0]) {
-                return {};
-            }
-            let ic = data.data.threaded_conversation_with_injections_v2.instructions
-                .find((i) => i.type === "TimelineAddEntries")
-                .entries.find((e) => e.entryId === `tweet-${xhr.storage.tweet_id}`)
-                .content.itemContent;
-            let res = ic.tweet_results.result;
-            let tweet = parseTweet(res);
-            return tweet;
-        },
-    },
-    // Tweet deletion
-    {
-        path: /\/1.1\/statuses\/destroy\/(\d+).json/,
-        method: "POST",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.pathname.match(
-                /\/1.1\/statuses\/destroy\/(\d+).json/
-            )[1];
-            xhr.modUrl = `https://${location.hostname}/i/api/graphql/VaenaVgh5q5ih7kvyVjgtg/DeleteTweet`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        beforeSendBody: (xhr, body) => {
-            return JSON.stringify({
-                variables: { tweet_id: xhr.storage.tweet_id, dark_request: false },
-                queryId: "VaenaVgh5q5ih7kvyVjgtg",
-            });
-        },
-    },
-    // Tweet replies
-    {
-        path: /\/2\/timeline\/conversation\/(\d+).json/,
-        method: "GET",
-        beforeRequest: (xhr) => {
-            let originalUrl = new URL(xhr.originalUrl);
-            xhr.storage.tweet_id = originalUrl.pathname.match(
-                /\/2\/timeline\/conversation\/(\d+).json/
-            )[1];
-            let variables = {"focalTweetId":xhr.storage.tweet_id,"with_rux_injections":false,"rankingMode":"Relevance","includePromotedContent":false,"withCommunity":true,"withQuickPromoteEligibilityTweetFields":true,"withBirdwatchNotes":true,"withVoice":true};
-            let features = {"rweb_video_screen_enabled":false,"rweb_cashtags_enabled":true,"profile_label_improvements_pcf_label_in_post_enabled":true,"responsive_web_profile_redirect_enabled":true,"rweb_tipjar_consumption_enabled":false,"verified_phone_label_enabled":false,"creator_subscriptions_tweet_preview_api_enabled":true,"responsive_web_graphql_timeline_navigation_enabled":true,"premium_content_api_read_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"responsive_web_grok_analyze_button_fetch_trends_enabled":false,"responsive_web_grok_analyze_post_followups_enabled":true,"rweb_cashtags_composer_attachment_enabled":true,"responsive_web_jetfuel_frame":true,"rweb_sports_post_context_enabled":true,"x_elections_post_context_enabled":true,"responsive_web_grok_share_attachment_enabled":true,"responsive_web_grok_annotations_enabled":true,"articles_preview_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"rweb_conversational_replies_downvote_enabled":false,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"content_disclosure_indicator_enabled":true,"content_disclosure_ai_generated_indicator_enabled":true,"responsive_web_grok_show_grok_translated_post":true,"responsive_web_grok_analysis_button_from_backend":true,"post_ctas_fetch_enabled":false,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":false,"responsive_web_nested_quote_preview_enabled":true,"responsive_web_grok_image_annotation_enabled":true,"responsive_web_grok_imagine_annotation_enabled":true,"responsive_web_made_on_x_label_enabled":false,"responsive_web_grok_community_note_auto_translation_is_enabled":true,"responsive_web_enhance_cards_enabled":false};
-            let fieldToggles = {"withPayments":false,"withDmBlocks":false,"withArticleRichContentState":true,"withArticlePlainText":false,"withArticleSummaryText":true,"withArticleVoiceOver":true,"withGrokAnalyze":false,"withDisallowedReplyControls":false};
-            xhr.modUrl = `${NEW_API}/qpemjmVMoTWDvcRT43JIVQ/TweetDetail?${generateParams(
-                features,
-                variables,
-                fieldToggles
-            )}`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            let data;
-            try {
-                data = JSON.parse(xhr.responseText);
-            } catch (e) {
-                console.error(e);
-                return data;
-            }
-            if (data.errors && data.errors[0]) {
-                return data;
-            }
-
-            let tweets = {};
-            let users = {};
-            let addTweet = (res) => {
-                let tweet;
-                try {
-                    tweet = parseTweet(res);
-                } catch (e) {
-                    return;
-                }
-                if (!tweet) return;
-                if (!tweet.contributors) tweet.contributors = null;
-                if (!tweet.coordinates) tweet.coordinates = null;
-                if (!tweet.conversation_muted) tweet.conversation_muted = false;
-                if (!tweet.favorited) tweet.favorited = false;
-                if (!tweet.geo) tweet.geo = null;
-                if (!tweet.in_reply_to_screen_name) tweet.in_reply_to_screen_name = null;
-                if (!tweet.in_reply_to_status_id_str) tweet.in_reply_to_status_id_str = null;
-                if (!tweet.in_reply_to_user_id_str) tweet.in_reply_to_user_id_str = null;
-                if (!tweet.is_quote_status) tweet.is_quote_status = false;
-                if (!tweet.place) tweet.place = null;
-                if (!tweet.retweeted) tweet.retweeted = false;
-                if (!tweet.truncated) tweet.truncated = false;
-                tweet.user_id = +tweet.user_id_str;
-                tweets[tweet.id_str] = tweet;
-                users[tweet.user_id_str] = tweet.user;
-                return tweet;
-            };
-
-            let entries = [];
-            let instructions = data.data.threaded_conversation_with_injections_v2.instructions;
-            let addEntries = instructions.find((i) => i.type === "TimelineAddEntries");
-            for (let entry of addEntries ? addEntries.entries : []) {
-                let content = entry.content;
-                if (entry.entryId.startsWith("tweet-")) {
-                    let tweet = addTweet(content.itemContent.tweet_results.result);
-                    if (!tweet) continue;
-                    entries.push({
-                        entryId: `tweet-${tweet.id_str}`,
-                        sortIndex: entry.sortIndex,
-                        content: {
-                            item: {
-                                content: {
-                                    tweet: {
-                                        id: tweet.id_str,
-                                        displayType: content.itemContent.tweetDisplayType,
-                                    },
-                                },
-                            },
-                        },
-                    });
-                } else if (entry.entryId.startsWith("conversationthread-")) {
-                    let components = [];
-                    let showMoreCursor = null;
-                    for (let item of content.items || []) {
-                        let itemContent = item.item.itemContent;
-                        if (itemContent.itemType === "TimelineTweet") {
-                            let tweet = addTweet(itemContent.tweet_results.result);
-                            if (!tweet) continue;
-                            components.push({
-                                conversationTweetComponent: {
-                                    tweet: {
-                                        id: tweet.id_str,
-                                        displayType: itemContent.tweetDisplayType,
-                                    },
-                                },
-                            });
-                        } else if (itemContent.cursorType === "ShowMore") {
-                            showMoreCursor = itemContent;
-                        }
-                    }
-                    if (!components.length) continue;
-                    entries.push({
-                        entryId: entry.entryId.replace("conversationthread-", "conversationThread-"),
-                        sortIndex: entry.sortIndex,
-                        content: {
-                            item: {
-                                content: {
-                                    conversationThread: {
-                                        conversationComponents: components,
-                                        showMoreCursor,
-                                    },
-                                },
-                            },
-                        },
-                    });
-                } else if (entry.entryId.startsWith("cursor-top-")) {
-                    entries.push({
-                        entryId: entry.entryId,
-                        sortIndex: entry.sortIndex,
-                        content: {
-                            operation: {
-                                cursor: {
-                                    value: content.value,
-                                    cursorType: "Top",
-                                },
-                            },
-                        },
-                    });
-                }
-            }
-
-            return {
-                globalObjects: { tweets, users },
-                timeline: {
-                    id: `Conversation-${xhr.storage.tweet_id}`,
-                    instructions: [{ addEntries: { entries } }],
-                },
-            };
-        },
-    },
-    // getting user
-    {
         path: "/1.1/account/verify_credentials.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            // xhr.modUrl = `https://x.com/home/`;
-        },
-        beforeSendHeaders: (xhr) => {
-            // delete xhr.modReqHeaders["Content-Type"];
-            // delete xhr.modReqHeaders["X-Twitter-Active-User"];
-            // delete xhr.modReqHeaders["X-Twitter-Client-Language"];
-            // delete xhr.modReqHeaders["X-Twitter-Auth-Type"];
-            // delete xhr.modReqHeaders["Authorization"];
-            // delete xhr.modReqHeaders["X-Csrf-Token"];
-            xhr.storage.user_id = xhr.modReqHeaders["x-act-as-user-id"];
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = "en";
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-
-        },
-        afterRequest: (xhr) => {
-            const data = JSON.parse(xhr.responseText);
-            try {
-                if(!xhr.storage.user_id && !data.errors) {
-                    localStorage.OTDverifiedUser = JSON.stringify(data);
-                    verifiedUser = data;
-                } 
-            } catch (e) {
-                console.error('error parsing verified user', e);
+        handle: async ({ signal }) => {
+            if (window.__XITTER_INITIAL_ME__) {
+                const rawMe = window.__XITTER_INITIAL_ME__;
+                window.__XITTER_INITIAL_ME__ = null;
+                const legacy = xitterUserToLegacy(rawMe);
+                verifiedUser = legacy;
+                localStorage.OTDverifiedUser = JSON.stringify(legacy);
+                if (settings && settings.default_account === "twitter:0") {
+                    settings.account_whitelist = [`twitter:${legacy.id_str}`];
+                    settings.default_account = `twitter:${legacy.id_str}`;
+                    localStorage.OTDsettings = JSON.stringify(settings);
+                }
+                return { status: 200, body: legacy };
             }
-            return data;
+            const res = await xitterApiFetch("/me", { signal });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const legacy = xitterUserToLegacy(res.json.data);
+            verifiedUser = legacy;
+            localStorage.OTDverifiedUser = JSON.stringify(legacy);
+            if (settings && settings.default_account === "twitter:0") {
+                settings.account_whitelist = [`twitter:${legacy.id_str}`];
+                settings.default_account = `twitter:${legacy.id_str}`;
+                localStorage.OTDsettings = JSON.stringify(settings);
+            }
+            return { status: 200, body: legacy, headers: res.headers };
         },
-        // afterRequest: (xhr) => {
-        //     try {
-        //         const state = extractAssignedJSON(xhr.responseText);
-        //         const user_id = state.session.user_id;
-        //         const user = state.entities.users.entities[user_id];
-        //         if(!user) {
-        //             console.error(`User not found: ${JSON.stringify(state)}`);
-        //             if(localStorage.OTDverifiedUser) {
-        //                 try {
-        //                     verifiedUser = JSON.parse(localStorage.OTDverifiedUser);
-        //                     console.warn("Using verified user from localStorage");
-        //                     return verifiedUser;
-        //                 } catch (e) {}
-        //             }
-        //             throw new Error('User not found');
-        //         }
-        //         verifiedUser = user;
-        //         localStorage.OTDverifiedUser = JSON.stringify(user);
-        //         return user;
-        //     } catch (e) {
-        //         console.error(`Failed to get user data`, e);
-        //         return null;
-        //     }
-        // }
     },
-    // DM messages
+    // Account settings
     {
-        path: /\/1.1\/dm\/conversation\/(\d+)-(\d+).json/,
         method: "GET",
-        afterRequest: (xhr) => {
-            return xhr.responseText.replaceAll("\\/\\/ton.twitter.com\\/1.1", "\\/\\/ton.x.com\\/i");
-        }
+        path: "/1.1/account/settings.json",
+        handle: async () => ({
+            status: 200,
+            body: {
+                protected: Boolean(verifiedUser?.protected),
+                screen_name: getCurrentScreenName(),
+                always_use_https: true,
+                use_cookie_personalization: false,
+                geo_enabled: false,
+                language: "en",
+                discoverable_by_email: false,
+                allow_contributor_request: "none",
+                allow_dms_from: "none",
+            },
+        }),
     },
-    // Inbox
+    // Update profile -> PATCH /api/v1/me
     {
-        path: "/1.1/dm/user_updates.json",
-        method: "GET",
-        afterRequest: (xhr) => {
-            return xhr.responseText.replaceAll("\\/\\/ton.twitter.com\\/1.1", "\\/\\/ton.x.com\\/i");
-        }
-    },
-    // Translating tweets
-    {
-        path: "/1.1/translations/show.json",
-        method: "GET",
-        beforeRequest: (xhr) => {
-            let url = new URL(xhr.modUrl);
-            let params = new URLSearchParams(url.search);
-            let tweet_id = params.get("id");
-            let dest = params.get("dest");
-            xhr.modUrl = `https://${location.hostname}/i/api/1.1/strato/column/None/tweetId=${tweet_id},destinationLanguage=None,translationSource=Some(Google),feature=None,timeout=None,onlyCached=None/translation/service/translateTweet`;
-        },
-        beforeSendHeaders: (xhr) => {
-            xhr.modReqHeaders["Content-Type"] = "application/json";
-            xhr.modReqHeaders["X-Twitter-Active-User"] = "yes";
-            xhr.modReqHeaders["X-Twitter-Client-Language"] = navigator.language.split("-")[0];
-            xhr.modReqHeaders["Authorization"] =
-                PUBLIC_TOKENS[0];
-            delete xhr.modReqHeaders["X-Twitter-Client-Version"];
-        },
-        afterRequest: (xhr) => {
-            const response = JSON.parse(xhr.responseText);
-
-            return JSON.stringify({
-                text: response.translation,
-                entities: response.entities,
-                translated_lang: response.sourceLanguage,
+        method: "POST",
+        path: "/1.1/account/update_profile.json",
+        handle: async ({ body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const payload = {};
+            if (params.has("name")) payload.name = params.get("name");
+            if (params.has("description")) payload.bio = params.get("description");
+            if (params.has("location")) payload.location = params.get("location");
+            if (params.has("url")) payload.website = params.get("url");
+            const res = await xitterApiFetch("/me", {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+                signal,
             });
-        }
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const legacy = xitterUserToLegacy(res.json.data);
+            verifiedUser = legacy;
+            localStorage.OTDverifiedUser = JSON.stringify(legacy);
+            return { status: 200, body: legacy, headers: res.headers };
+        },
     },
 
-    // TweetDeck state
+    // Home timeline -> GET /api/v1/timeline
     {
-        path: "/1.1/tweetdeck/clients/blackbird/all",
         method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
+        path: /^\/1\.1\/statuses\/(home_timeline|following_timeline)\.json$/,
+        handle: async ({ searchParams, signal }) => {
+            const userKey = getCurrentUserId() || "me";
+            const maxId = searchParams.get("max_id");
+            const sinceId = searchParams.get("since_id");
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const prefix = `home-${userKey}`;
+            const query = new URLSearchParams({ limit: String(count) });
+            if (maxId) {
+                const cursor = lookupCursorForMaxId(prefix, maxId);
+                if (!cursor) return { status: 200, body: [] };
+                query.set("cursor", cursor);
+            }
+            const res = await xitterApiFetch(`/timeline?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            let tweets = items.map(p => xitterPostToLegacy(p, quotedMap)).filter(Boolean);
+            storeCursorForTail(prefix, tweets, res.json?.next_cursor);
+            if (!maxId) {
+                tweets = filterNewerThanSinceId(tweets, sinceId, prefix);
+            }
+            return { status: 200, body: tweets, headers: res.headers };
+        },
+    },
+
+    // User timeline -> GET /api/v1/users/{screen_name}/posts
+    {
+        method: "GET",
+        path: "/1.1/statuses/user_timeline.json",
+        handle: async ({ searchParams, signal }) => {
+            const screenName = searchParams.get("screen_name") || resolveScreenNameById(searchParams.get("user_id"));
+            if (!screenName) return { status: 200, body: [] };
+            const maxId = searchParams.get("max_id");
+            const sinceId = searchParams.get("since_id");
+            const excludeReplies = searchParams.get("exclude_replies") === "true" || searchParams.get("exclude_replies") === "1";
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const prefix = `user-${screenName.toLowerCase()}-${excludeReplies ? "noreplies" : "all"}`;
+            const query = new URLSearchParams({ limit: String(count) });
+            if (!excludeReplies) query.set("replies", "true");
+            if (maxId) {
+                const cursor = lookupCursorForMaxId(prefix, maxId);
+                if (!cursor) return { status: 200, body: [] };
+                query.set("cursor", cursor);
+            }
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}/posts?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            let tweets = items.map(p => xitterPostToLegacy(p, quotedMap)).filter(Boolean);
+            storeCursorForTail(prefix, tweets, res.json?.next_cursor);
+            if (!maxId) {
+                tweets = filterNewerThanSinceId(tweets, sinceId, prefix);
+            }
+            return { status: 200, body: tweets, headers: res.headers };
+        },
+    },
+
+    // Mentions timeline -> GET /api/v1/search/posts?q=@{screen_name}
+    {
+        method: "GET",
+        path: "/1.1/statuses/mentions_timeline.json",
+        handle: async ({ searchParams, signal }) => {
+            const screenName = getCurrentScreenName();
+            if (!screenName) return { status: 200, body: [] };
+            const maxId = searchParams.get("max_id");
+            const sinceId = searchParams.get("since_id");
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const prefix = `mentions-${screenName.toLowerCase()}`;
+            const query = new URLSearchParams({ q: `@${screenName}`, limit: String(count) });
+            if (maxId) {
+                const cursor = lookupCursorForMaxId(prefix, maxId);
+                if (!cursor) return { status: 200, body: [] };
+                query.set("cursor", cursor);
+            }
+            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            let tweets = items
+                .filter(p => p.author?.screen_name?.toLowerCase() !== screenName.toLowerCase())
+                .map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true }))
+                .filter(Boolean);
+            storeCursorForTail(prefix, tweets, res.json?.next_cursor);
+            if (!maxId) {
+                tweets = filterNewerThanSinceId(tweets, sinceId, prefix);
+            }
+            return { status: 200, body: tweets, headers: res.headers };
+        },
+    },
+
+    // Notifications / Activity -> GET /api/v1/search/posts?q=@{screen_name}
+    {
+        method: "GET",
+        path: "/1.1/activity/about_me.json",
+        handle: async ({ searchParams, signal }) => {
+            const screenName = getCurrentScreenName();
+            if (!screenName) return { status: 200, body: [] };
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "20", 10) || 20, 1), 100);
+            const query = new URLSearchParams({ q: `@${screenName}`, limit: String(count) });
+            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            const activities = items
+                .filter(p => p.author?.screen_name?.toLowerCase() !== screenName.toLowerCase())
+                .map(p => {
+                    const tweet = xitterPostToLegacy(p, quotedMap, { unwrapRepost: true });
+                    if (!tweet) return null;
+                    return {
+                        action: p.reply_to ? "reply" : "mention",
+                        max_position: tweet.id_str,
+                        min_position: tweet.id_str,
+                        created_at: tweet.created_at,
+                        sources: [tweet.user],
+                        sources_size: 1,
+                        targets: [tweet],
+                        targets_size: 1,
+                        target_objects: [],
+                        target_objects_size: 0,
+                    };
+                })
+                .filter(Boolean);
+            return { status: 200, body: activities, headers: res.headers };
+        },
+    },
+
+    // Search universal -> GET /api/v1/search/posts
+    {
+        method: "GET",
+        path: "/1.1/search/universal.json",
+        handle: async ({ searchParams, signal }) => {
+            const q = (searchParams.get("q") || "").trim();
+            if (!q) return { status: 200, body: { metadata: {}, modules: [] } };
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const maxId = searchParams.get("max_id");
+            const sinceId = searchParams.get("since_id");
+            const resultType = searchParams.get("result_type") || "recent";
+            const prefix = `search-${q}-${resultType}`;
+            const query = new URLSearchParams({ q, limit: String(count) });
+            if (resultType === "popular" || resultType === "top") query.set("sort", "top");
+            if (maxId) {
+                const cursor = lookupCursorForMaxId(prefix, maxId);
+                if (!cursor) return { status: 200, body: { metadata: {}, modules: [] } };
+                query.set("cursor", cursor);
+            }
+            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            let tweets = items.map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true })).filter(Boolean);
+            storeCursorForTail(prefix, tweets, res.json?.next_cursor);
+            if (!maxId) {
+                tweets = filterNewerThanSinceId(tweets, sinceId, prefix);
+            }
+            return {
+                status: 200,
+                body: {
+                    metadata: { refresh_interval_in_sec: 30 },
+                    modules: tweets.map(t => ({ status: { data: t } })),
+                },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // Search tweets -> GET /api/v1/search/posts
+    {
+        method: "GET",
+        path: "/1.1/search/tweets.json",
+        handle: async ({ searchParams, signal }) => {
+            const q = (searchParams.get("q") || "").trim();
+            if (!q) return { status: 200, body: { statuses: [], search_metadata: {} } };
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const query = new URLSearchParams({ q, limit: String(count) });
+            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            const statuses = items.map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true })).filter(Boolean);
+            return {
+                status: 200,
+                body: { statuses, search_metadata: { count: statuses.length, query: q } },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // User search -> GET /api/v1/search/users
+    {
+        method: "GET",
+        path: "/1.1/users/search.json",
+        handle: async ({ searchParams, signal }) => {
+            const q = (searchParams.get("q") || "").trim();
+            if (!q) return { status: 200, body: [] };
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "20", 10) || 20, 1), 100);
+            const res = await xitterApiFetch(`/search/users?${new URLSearchParams({ q, limit: String(count) })}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const users = (Array.isArray(res.json?.data) ? res.json.data : []).map(xitterUserToLegacy).filter(Boolean);
+            return { status: 200, body: users, headers: res.headers };
+        },
+    },
+
+    // Search typeahead -> GET /api/v1/search/users
+    {
+        method: "GET",
+        path: "/1.1/search/typeahead.json",
+        handle: async ({ searchParams, signal }) => {
+            const q = (searchParams.get("q") || "").trim().replace(/^@/, "");
+            if (!q) return { status: 200, body: { num_results: 0, users: [], topics: [], events: [], lists: [] } };
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "10", 10) || 10, 1), 20);
+            const res = await xitterApiFetch(`/search/users?${new URLSearchParams({ q, limit: String(count) })}`, { signal });
+            if (!res.ok) return { status: 200, body: { num_results: 0, users: [], topics: [], events: [], lists: [] } };
+            const users = (Array.isArray(res.json?.data) ? res.json.data : []).map(u => {
+                const legacy = xitterUserToLegacy(u);
+                if (!legacy) return null;
+                return {
+                    ...legacy,
+                    tokens: [{ token: legacy.screen_name }, { token: legacy.name }],
+                    inline: false,
+                };
+            }).filter(Boolean);
+            return {
+                status: 200,
+                body: { num_results: users.length, users, topics: [], events: [], lists: [] },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // User profile -> GET /api/v1/users/{screen_name}
+    {
+        method: "GET",
+        path: "/1.1/users/show.json",
+        handle: async ({ searchParams, signal }) => {
+            const screenName = searchParams.get("screen_name") || resolveScreenNameById(searchParams.get("user_id"));
+            if (!screenName) {
+                return { status: 404, body: { errors: [{ code: 50, message: "User not found." }] } };
+            }
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}`, { signal });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            return { status: 200, body: xitterUserToLegacy(res.json.data), headers: res.headers };
+        },
+    },
+
+    // User lookup -> GET /api/v1/users/{screen_name}
+    {
+        method: /^(GET|POST)$/,
+        path: "/1.1/users/lookup.json",
+        handle: async ({ searchParams, body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const rawNames = (searchParams.get("screen_name") || params.get("screen_name") || "").split(",").map(s => s.trim()).filter(Boolean);
+            const rawIds = (searchParams.get("user_id") || params.get("user_id") || "").split(",").map(s => s.trim()).filter(Boolean);
+
+            const namesToFetch = new Set(rawNames);
+            const fallbackUsers = [];
+            for (const id of rawIds) {
+                const name = resolveScreenNameById(id);
+                if (name) {
+                    namesToFetch.add(name);
+                } else if (userCacheById.has(id)) {
+                    fallbackUsers.push(userCacheById.get(id));
+                }
+            }
+
+            const fetched = await Promise.all(
+                Array.from(namesToFetch).slice(0, 20).map(async name => {
+                    const res = await xitterApiFetch(`/users/${encodeURIComponent(name)}`, { signal });
+                    return res.ok && res.json?.data ? xitterUserToLegacy(res.json.data) : null;
+                })
+            );
+            return { status: 200, body: [...fetched.filter(Boolean), ...fallbackUsers] };
+        },
+    },
+
+    // Follow -> POST /api/v1/users/{screen_name}/follow
+    {
+        method: "POST",
+        path: "/1.1/friendships/create.json",
+        handle: async ({ searchParams, body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const screenName = searchParams.get("screen_name") || params.get("screen_name") || resolveScreenNameById(searchParams.get("user_id") || params.get("user_id"));
+            if (!screenName) return { status: 400, body: { errors: [{ code: 50, message: "Missing user." }] } };
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}/follow`, {
+                method: "POST",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const userRes = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}`, { signal });
+            if (userRes.ok && userRes.json?.data) {
+                const legacy = xitterUserToLegacy(userRes.json.data);
+                legacy.following = true;
+                return { status: 200, body: legacy, headers: res.headers };
+            }
+            return { status: 200, body: { screen_name: screenName, following: true }, headers: res.headers };
+        },
+    },
+
+    // Unfollow -> DELETE /api/v1/users/{screen_name}/follow
+    {
+        method: "POST",
+        path: "/1.1/friendships/destroy.json",
+        handle: async ({ searchParams, body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const screenName = searchParams.get("screen_name") || params.get("screen_name") || resolveScreenNameById(searchParams.get("user_id") || params.get("user_id"));
+            if (!screenName) return { status: 400, body: { errors: [{ code: 50, message: "Missing user." }] } };
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}/follow`, {
+                method: "DELETE",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const userRes = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}`, { signal });
+            if (userRes.ok && userRes.json?.data) {
+                const legacy = xitterUserToLegacy(userRes.json.data);
+                legacy.following = false;
+                return { status: 200, body: legacy, headers: res.headers };
+            }
+            return { status: 200, body: { screen_name: screenName, following: false }, headers: res.headers };
+        },
+    },
+
+    // Friendship show -> GET /api/v1/users/{screen_name}
+    {
+        method: "GET",
+        path: "/1.1/friendships/show.json",
+        handle: async ({ searchParams, signal }) => {
+            const targetScreen = searchParams.get("target_screen_name") || resolveScreenNameById(searchParams.get("target_id"));
+            if (!targetScreen) {
+                return { status: 404, body: { errors: [{ code: 50, message: "Target user not found." }] } };
+            }
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(targetScreen)}`, { signal });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const target = xitterUserToLegacy(res.json.data);
+            return {
+                status: 200,
+                body: {
+                    relationship: {
+                        source: {
+                            id: verifiedUser?.id || 0,
+                            id_str: verifiedUser?.id_str || "0",
+                            screen_name: getCurrentScreenName(),
+                            following: Boolean(target.following),
+                            followed_by: Boolean(target.followed_by),
+                            blocking: false,
+                            blocked_by: false,
+                            muting: false,
+                            want_retweets: true,
+                            can_dm: false,
+                        },
+                        target: {
+                            id: target.id,
+                            id_str: target.id_str,
+                            screen_name: target.screen_name,
+                            following: Boolean(target.followed_by),
+                            followed_by: Boolean(target.following),
+                        },
+                    },
+                },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // Friends / Followers -> GET /api/v1/users/{screen_name}/following|followers
+    {
+        method: "GET",
+        path: /^\/1\.1\/(friends\/ids|friends\/list|friends\/following\/list|followers\/ids|followers\/list)\.json$/,
+        handle: async ({ pathname, searchParams, signal }) => {
+            const isFollowers = pathname.includes("followers");
+            const isIds = pathname.endsWith("/ids.json");
+            const screenName = searchParams.get("screen_name") || resolveScreenNameById(searchParams.get("user_id")) || getCurrentScreenName();
+            if (!screenName) {
+                return {
+                    status: 200,
+                    body: isIds
+                        ? { ids: [], next_cursor: 0, next_cursor_str: "0", previous_cursor: 0, previous_cursor_str: "0" }
+                        : { users: [], next_cursor: 0, next_cursor_str: "0", previous_cursor: 0, previous_cursor_str: "0" },
+                };
+            }
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "100", 10) || 100, 1), 200);
+            const query = new URLSearchParams({ limit: String(count) });
+            const cursor = searchParams.get("cursor");
+            if (cursor && cursor !== "-1" && cursor !== "0") query.set("cursor", cursor);
+            const endpoint = isFollowers ? "followers" : "following";
+            const res = await xitterApiFetch(`/users/${encodeURIComponent(screenName)}/${endpoint}?${query.toString()}`, { signal });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const users = (Array.isArray(res.json?.data) ? res.json.data : []).map(xitterUserToLegacy).filter(Boolean);
+            const nextCursor = res.json?.next_cursor || "0";
+            if (isIds) {
+                return {
+                    status: 200,
+                    body: {
+                        ids: users.map(u => u.id_str),
+                        next_cursor: Number(nextCursor) || 0,
+                        next_cursor_str: String(nextCursor),
+                        previous_cursor: 0,
+                        previous_cursor_str: "0",
+                    },
+                    headers: res.headers,
+                };
+            }
+            return {
+                status: 200,
+                body: {
+                    users,
+                    next_cursor: Number(nextCursor) || 0,
+                    next_cursor_str: String(nextCursor),
+                    previous_cursor: 0,
+                    previous_cursor_str: "0",
+                },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // Create post -> POST /api/v1/posts
+    {
+        method: "POST",
+        path: "/1.1/statuses/update.json",
+        handle: async ({ body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const text = params.get("status") || "";
+            const replyTo = params.get("in_reply_to_status_id");
+            const attachmentUrl = params.get("attachment_url");
+            const mediaIdsRaw = params.get("media_ids") || "";
+            const sensitive = params.get("possibly_sensitive") === "true" || params.get("possibly_sensitive") === "1";
+
+            const payload = { text };
+            if (replyTo) payload.reply_to = String(replyTo);
+            const quoteId = extractPostIdFromUrl(attachmentUrl);
+            if (quoteId) payload.quote = quoteId;
+            const mediaIds = mediaIdsRaw.split(",").map(s => s.trim()).filter(Boolean);
+            if (mediaIds.length > 0) payload.media_ids = mediaIds;
+            if (sensitive) payload.sensitive = true;
+
+            const res = await xitterApiFetch("/posts", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+                signal,
+            });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const quotedMap = await hydrateQuotes([res.json.data], signal);
+            return { status: 200, body: xitterPostToLegacy(res.json.data, quotedMap, { unwrapRepost: true }), headers: res.headers };
+        },
+    },
+
+    // Delete post -> DELETE /api/v1/posts/{id}
+    {
+        method: "POST",
+        path: /^\/1\.1\/statuses\/destroy\/(\d+)\.json$/,
+        handle: async ({ match, signal }) => {
+            const postId = match[1];
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}`, {
+                method: "DELETE",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            return { status: 200, body: { id: Number(postId) || 0, id_str: String(postId) }, headers: res.headers };
+        },
+    },
+
+    // Repost -> POST /api/v1/posts/{id}/repost
+    {
+        method: "POST",
+        path: /^\/1\.1\/statuses\/retweet\/(\d+)\.json$/,
+        handle: async ({ match, signal }) => {
+            const postId = match[1];
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}/repost`, {
+                method: "POST",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const postRes = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}`, { signal });
+            if (postRes.ok && postRes.json?.data) {
+                const tweet = xitterPostToLegacy(postRes.json.data, null, { unwrapRepost: true });
+                tweet.retweeted = true;
+                return { status: 200, body: tweet, headers: res.headers };
+            }
+            return { status: 200, body: { id: Number(postId) || 0, id_str: String(postId), retweeted: true }, headers: res.headers };
+        },
+    },
+
+    // Unrepost -> DELETE /api/v1/posts/{id}/repost
+    {
+        method: "POST",
+        path: /^\/1\.1\/statuses\/unretweet\/(\d+)\.json$/,
+        handle: async ({ match, signal }) => {
+            const postId = match[1];
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}/repost`, {
+                method: "DELETE",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const postRes = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}`, { signal });
+            if (postRes.ok && postRes.json?.data) {
+                const tweet = xitterPostToLegacy(postRes.json.data, null, { unwrapRepost: true });
+                tweet.retweeted = false;
+                return { status: 200, body: tweet, headers: res.headers };
+            }
+            return { status: 200, body: { id: Number(postId) || 0, id_str: String(postId), retweeted: false }, headers: res.headers };
+        },
+    },
+
+    // Like / Unlike -> POST/DELETE /api/v1/posts/{id}/like
+    {
+        method: "POST",
+        path: /^\/1\.1\/favorites\/(create|destroy)\.json$/,
+        handle: async ({ match, searchParams, body, signal }) => {
+            const isCreate = match[1] === "create";
+            const params = parseFormOrQueryBody(body);
+            const postId = searchParams.get("id") || params.get("id");
+            if (!postId) return { status: 400, body: { errors: [{ code: 144, message: "Missing post id." }] } };
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}/like`, {
+                method: isCreate ? "POST" : "DELETE",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            const postRes = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}`, { signal });
+            if (postRes.ok && postRes.json?.data) {
+                const tweet = xitterPostToLegacy(postRes.json.data, null, { unwrapRepost: true });
+                tweet.favorited = isCreate;
+                return { status: 200, body: tweet, headers: res.headers };
+            }
+            return { status: 200, body: { id: Number(postId) || 0, id_str: String(postId), favorited: isCreate }, headers: res.headers };
+        },
+    },
+
+    // Bookmark / Unbookmark -> POST/DELETE /api/v1/posts/{id}/bookmark
+    {
+        method: "POST",
+        path: /^\/(?:1\.1\/bookmarks\/(create|destroy)\.json|i\/api\/graphql\/[^/]+\/(CreateBookmark|DeleteBookmark))$/,
+        handle: async ({ match, searchParams, body, signal }) => {
+            const isCreate = match[1] === "create" || match[2] === "CreateBookmark";
+            let postId = searchParams.get("id") || searchParams.get("tweet_id");
+            if (!postId && typeof body === "string") {
+                try {
+                    const parsed = JSON.parse(body);
+                    postId = parsed?.variables?.tweet_id || parsed?.tweet_id || parsed?.id;
+                } catch (e) {
+                    const params = parseFormOrQueryBody(body);
+                    postId = params.get("id") || params.get("tweet_id");
+                }
+            }
+            if (!postId) return { status: 400, body: { errors: [{ code: 144, message: "Missing post id." }] } };
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}/bookmark`, {
+                method: isCreate ? "POST" : "DELETE",
+                signal,
+            });
+            if (!res.ok) return xitterErrorToTwitter(res);
+            return { status: 200, body: { data: { tweet_bookmark_put: "Done" } }, headers: res.headers };
+        },
+    },
+
+    // Show single post -> GET /api/v1/posts/{id}
+    {
+        method: "GET",
+        path: /^\/1\.1\/statuses\/show(?:\/(\d+))?\.json$/,
+        handle: async ({ match, searchParams, signal }) => {
+            const postId = match[1] || searchParams.get("id");
+            if (!postId) return { status: 404, body: { errors: [{ code: 144, message: "Post not found." }] } };
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}`, { signal });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const quotedMap = await hydrateQuotes([res.json.data], signal);
+            return { status: 200, body: xitterPostToLegacy(res.json.data, quotedMap, { unwrapRepost: true }), headers: res.headers };
+        },
+    },
+
+    // Lookup multiple posts -> GET /api/v1/posts/{id}
+    {
+        method: /^(GET|POST)$/,
+        path: "/1.1/statuses/lookup.json",
+        handle: async ({ searchParams, body, signal }) => {
+            const params = parseFormOrQueryBody(body);
+            const ids = (searchParams.get("id") || params.get("id") || "").split(",").map(s => s.trim()).filter(Boolean);
+            const results = await Promise.all(
+                ids.slice(0, 20).map(async id => {
+                    const res = await xitterApiFetch(`/posts/${encodeURIComponent(id)}`, { signal });
+                    return res.ok && res.json?.data ? res.json.data : null;
+                })
+            );
+            const valid = results.filter(Boolean);
+            const quotedMap = await hydrateQuotes(valid, signal);
+            return { status: 200, body: valid.map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true })).filter(Boolean) };
+        },
+    },
+
+    // Post activity summary (likes) -> GET /api/v1/posts/{id}/likes
+    {
+        method: "GET",
+        path: /^\/1\.1\/statuses\/(\d+)\/activity\/summary\.json$/,
+        handle: async ({ match, signal }) => {
+            const postId = match[1];
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(postId)}/likes?limit=20`, { signal });
+            const likers = res.ok && Array.isArray(res.json?.data)
+                ? res.json.data.map(xitterUserToLegacy).filter(Boolean)
+                : [];
+            return {
+                status: 200,
+                body: {
+                    favoriters: likers.map(u => u.id_str),
+                    favoriters_count: String(likers.length),
+                    retweeters: [],
+                    retweeters_count: "0",
+                    repliers: [],
+                    repliers_count: "0",
+                },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // Conversation timeline -> GET /api/v1/posts/{id} + /replies
+    {
+        method: "GET",
+        path: /^\/2\/timeline\/conversation\/(\d+)\.json$/,
+        handle: async ({ match, signal }) => {
+            const focalId = match[1];
+            const [focalRes, repliesRes] = await Promise.all([
+                xitterApiFetch(`/posts/${encodeURIComponent(focalId)}`, { signal }),
+                xitterApiFetch(`/posts/${encodeURIComponent(focalId)}/replies?limit=100`, { signal }),
+            ]);
+            if (!focalRes.ok || !focalRes.json?.data) return xitterErrorToTwitter(focalRes);
+
+            const focalRaw = focalRes.json.data;
+            const repliesRaw = repliesRes.ok && Array.isArray(repliesRes.json?.data) ? repliesRes.json.data : [];
+
+            const ancestors = [];
+            let parentId = focalRaw.reply_to ? String(focalRaw.reply_to) : null;
+            for (let depth = 0; parentId && depth < 5; depth++) {
+                const pRes = await xitterApiFetch(`/posts/${encodeURIComponent(parentId)}`, { signal });
+                if (!pRes.ok || !pRes.json?.data) break;
+                ancestors.unshift(pRes.json.data);
+                parentId = pRes.json.data.reply_to ? String(pRes.json.data.reply_to) : null;
+            }
+
+            const allPosts = [...ancestors, focalRaw, ...repliesRaw];
+            const quotedMap = await hydrateQuotes(allPosts, signal);
+
+            const tweets = {};
+            const users = {};
+            const register = raw => {
+                const t = xitterPostToLegacy(raw, quotedMap, { unwrapRepost: true });
+                if (!t) return null;
+                tweets[t.id_str] = t;
+                if (t.user?.id_str) users[t.user.id_str] = t.user;
+                if (t.quoted_status) {
+                    tweets[t.quoted_status.id_str] = t.quoted_status;
+                    if (t.quoted_status.user?.id_str) users[t.quoted_status.user.id_str] = t.quoted_status.user;
+                }
+                return t;
+            };
+
+            const entries = [];
+            let sortCounter = 1000000;
+            for (const anc of ancestors) {
+                const t = register(anc);
+                if (!t) continue;
+                entries.push({
+                    entryId: `tweet-${t.id_str}`,
+                    sortIndex: String(sortCounter--),
+                    content: { item: { content: { tweet: { id: t.id_str, displayType: "Tweet" } } } },
+                });
+            }
+
+            const focal = register(focalRaw);
+            if (focal) {
+                entries.push({
+                    entryId: `tweet-${focal.id_str}`,
+                    sortIndex: String(sortCounter--),
+                    content: { item: { content: { tweet: { id: focal.id_str, displayType: "Tweet" } } } },
+                });
+            }
+
+            for (const rep of repliesRaw) {
+                const t = register(rep);
+                if (!t) continue;
+                entries.push({
+                    entryId: `conversationThread-${t.id_str}`,
+                    sortIndex: String(sortCounter--),
+                    content: {
+                        item: {
+                            content: {
+                                conversationThread: {
+                                    conversationComponents: [
+                                        {
+                                            conversationTweetComponent: {
+                                                tweet: { id: t.id_str, displayType: "Tweet" },
+                                            },
+                                        },
+                                    ],
+                                    showMoreCursor: null,
+                                },
+                            },
+                        },
+                    },
+                });
+            }
+
+            return {
+                status: 200,
+                body: {
+                    globalObjects: { tweets, users },
+                    timeline: {
+                        id: `Conversation-${focalId}`,
+                        instructions: [{ addEntries: { entries } }],
+                    },
+                },
+                headers: focalRes.headers,
+            };
+        },
+    },
+
+    // Legacy conversation show -> GET /api/v1/posts/{id}/replies
+    {
+        method: "GET",
+        path: "/1.1/conversation/show.json",
+        handle: async ({ searchParams, signal }) => {
+            const id = searchParams.get("id");
+            if (!id) return { status: 200, body: [] };
+            const res = await xitterApiFetch(`/posts/${encodeURIComponent(id)}/replies?limit=100`, { signal });
+            if (!res.ok) return { status: 200, body: [] };
+            const items = Array.isArray(res.json?.data) ? res.json.data : [];
+            const quotedMap = await hydrateQuotes(items, signal);
+            return { status: 200, body: items.map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true })).filter(Boolean) };
+        },
+    },
+
+    // Media upload (simple + chunked SRU) -> /api/v1/media & /api/v1/media/uploads
+    {
+        method: /^(GET|POST)$/,
+        path: /^\/(1\.1|i)\/media\/upload\.json$/,
+        handle: async ({ searchParams, body, signal }) => {
+            const formParams = parseFormOrQueryBody(body);
+            const command = (searchParams.get("command") || formParams.get("command") || "").toUpperCase();
+
+            if (command === "INIT") {
+                const mediaType = searchParams.get("media_type") || formParams.get("media_type") || "image/png";
+                const totalBytes = Number(searchParams.get("total_bytes") || formParams.get("total_bytes") || 0);
+                const res = await xitterApiFetch("/media/uploads", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ media_type: mediaType, total_bytes: totalBytes }),
+                    signal,
+                });
+                if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+                const d = res.json.data;
+                return {
+                    status: 200,
+                    body: {
+                        media_id: Number(d.media_id) || 0,
+                        media_id_string: String(d.media_id),
+                        expires_after_secs: d.expires_after_secs ?? 3600,
+                    },
+                    headers: res.headers,
+                };
+            }
+
+            if (command === "APPEND") {
+                const mediaId = searchParams.get("media_id") || formParams.get("media_id");
+                const segmentIndex = searchParams.get("segment_index") || formParams.get("segment_index") || "0";
+                let chunk = null;
+                if (body instanceof FormData) {
+                    chunk = body.get("media");
+                } else if (body instanceof Blob || body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+                    chunk = body;
+                }
+                if (!mediaId || !chunk) {
+                    return { status: 400, body: { errors: [{ code: 131, message: "Missing media segment." }] } };
+                }
+                const res = await xitterApiFetch(`/media/${encodeURIComponent(mediaId)}/segments/${encodeURIComponent(segmentIndex)}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/octet-stream" },
+                    body: chunk,
+                    signal,
+                });
+                if (!res.ok) return xitterErrorToTwitter(res);
+                return { status: 204, body: "", headers: res.headers };
+            }
+
+            if (command === "FINALIZE") {
+                const mediaId = searchParams.get("media_id") || formParams.get("media_id");
+                const res = await xitterApiFetch(`/media/${encodeURIComponent(mediaId)}/finalize`, {
+                    method: "POST",
+                    signal,
+                });
+                if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+                return { status: 200, body: toLegacyMediaProcessing(res.json.data), headers: res.headers };
+            }
+
+            if (command === "STATUS") {
+                const mediaId = searchParams.get("media_id") || formParams.get("media_id");
+                const res = await xitterApiFetch(`/media/${encodeURIComponent(mediaId)}`, {
+                    method: "GET",
+                    signal,
+                });
+                if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+                return { status: 200, body: toLegacyMediaProcessing(res.json.data), headers: res.headers };
+            }
+
+            // Simple single-request media upload -> POST /api/v1/media
+            let file = null;
+            if (body instanceof FormData) {
+                file = body.get("media");
+            } else if (body instanceof Blob) {
+                file = body;
+            }
+            if (!file) {
+                return { status: 400, body: { errors: [{ code: 131, message: "Missing media payload." }] } };
+            }
+            const mime = file.type || "image/png";
+            const res = await xitterApiFetch("/media", {
+                method: "POST",
+                headers: { "Content-Type": mime },
+                body: file,
+                signal,
+            });
+            if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
+            const d = res.json.data;
+            return {
+                status: 200,
+                body: {
+                    media_id: Number(d.media_id) || 0,
+                    media_id_string: String(d.media_id),
+                    size: file.size || 0,
+                    expires_after_secs: 3600,
+                },
+                headers: res.headers,
+            };
+        },
+    },
+
+    // Media metadata
+    {
+        method: "POST",
+        path: "/1.1/media/metadata/create.json",
+        handle: async () => ({ status: 200, body: {} }),
+    },
+
+    // TweetDeck local state persistence
+    {
+        method: "GET",
+        path: "/1.1/tweetdeck/clients/blackbird/all",
+        handle: async () => {
+            const userId = String(getCurrentUserId() || "0");
+            if (settings && userId !== "0" && settings.default_account === "twitter:0") {
+                settings.account_whitelist = [`twitter:${userId}`];
+                settings.default_account = `twitter:${userId}`;
+                localStorage.OTDsettings = JSON.stringify(settings);
+            }
             const state = {
                 client: {
                     columns: localStorage.OTDcolumnIds ? JSON.parse(localStorage.OTDcolumnIds) : [],
                     mtime: new Date().toISOString(),
                     name: "blackbird",
                     settings: settings ?? {
-                        account_whitelist: [`twitter:${verifiedUser.id_str}`],
-                        default_account: `twitter:${verifiedUser.id_str}`,
+                        account_whitelist: [`twitter:${userId}`],
+                        default_account: `twitter:${userId}`,
                         recent_searches: [],
                         display_sensitive_media: false,
                         name_cache: {
                             customTimelines: {},
                             lists: {},
-                            users: {}
+                            users: {},
                         },
                         navbar_width: "full-size",
                         previous_splash_version: "4.0.220811153004",
@@ -2582,313 +1839,586 @@ const proxyRoutes = [
                         show_trends_filter_callout: false,
                         theme: "light",
                         use_narrow_columns: null,
-                        version: 2
+                        version: 2,
                     },
                 },
                 columns: columns ?? {},
                 decider: {},
                 feeds: feeds ?? {},
                 messages: [],
-                new: true
+                new: true,
             };
-            if(!settings) {
+            if (!settings) {
                 settings = state.client.settings;
                 localStorage.OTDsettings = JSON.stringify(settings);
             }
             cleanUp();
-            console.log('account state', state);
-
-            return state;
+            return { status: 200, body: state };
         },
     },
-    // emulate sending state data
     {
+        method: "POST",
         path: "/1.1/tweetdeck/clients/blackbird",
-        method: "POST",
-        responseHeaderOverride: {
-            "x-td-mtime": () => {
-                return new Date().toISOString();
-            },
-        },
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        beforeSendBody: (xhr, body) => {
-            let json = JSON.parse(body);
-            console.log('state push', json);
-            if(json.columns) {
-                localStorage.OTDcolumnIds = JSON.stringify(json.columns);
-            }
-            if(json.settings && settings) {
-                for(let key in json.settings) {
-                    settings[key] = json.settings[key];
+        handle: async ({ body }) => {
+            try {
+                const json = JSON.parse(body);
+                if (json.columns) {
+                    localStorage.OTDcolumnIds = JSON.stringify(json.columns);
                 }
-                localStorage.OTDsettings = JSON.stringify(settings);
+                if (json.settings && settings) {
+                    for (const key in json.settings) {
+                        settings[key] = json.settings[key];
+                    }
+                    localStorage.OTDsettings = JSON.stringify(settings);
+                }
+                cleanUp();
+            } catch (e) {
+                console.error("Failed to save TweetDeck state:", e);
             }
-            cleanUp();
-            return body;
+            return {
+                status: 200,
+                body: "",
+                headers: { "x-td-mtime": new Date().toISOString() },
+            };
         },
-        afterRequest: (xhr) => {
-            return "";
-        }
     },
-    // emulate sending feeds
     {
+        method: "POST",
         path: "/1.1/tweetdeck/feeds",
-        method: "POST",
-        responseHeaderOverride: {
-            "X-Td-Mtime": () => {
-                return new Date().toISOString();
-            },
-        },
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        beforeSendBody: (xhr, body) => {
-            let json = JSON.parse(body);
-            let ids = [];
-            for(let i = 0; i < json.length; i++) {
-                const id = json[i].id ?? generateID();
-                ids.push(id);
-                feeds[id] = json[i];
+        handle: async ({ body }) => {
+            const ids = [];
+            try {
+                const json = JSON.parse(body);
+                for (let i = 0; i < json.length; i++) {
+                    const id = json[i].id ?? generateID();
+                    ids.push(id);
+                    feeds[id] = json[i];
+                }
+                localStorage.OTDfeeds = JSON.stringify(feeds);
+            } catch (e) {
+                console.error("Failed to save TweetDeck feeds:", e);
             }
-            xhr.storage.ids = ids;
-            localStorage.OTDfeeds = JSON.stringify(feeds);
-            console.log('feeds push', json, ids);
-            return body;
+            return {
+                status: 200,
+                body: ids,
+                headers: { "x-td-mtime": new Date().toISOString() },
+            };
         },
-        afterRequest: (xhr) => {
-            return xhr.storage.ids;
-        }
     },
-    // emulate sending columns
     {
+        method: "POST",
         path: "/1.1/tweetdeck/columns",
-        method: "POST",
-        responseHeaderOverride: {
-            "X-Td-Mtime": () => {
-                return new Date().toISOString();
-            },
-        },
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        beforeSendBody: (xhr, body) => {
-            let json = JSON.parse(body);
-            let ids = [];
-            for(let i = 0; i < json.length; i++) {
-                const id = json[i].id ?? generateID();
-                ids.push(id);
-                columns[id] = json[i];
+        handle: async ({ body }) => {
+            const ids = [];
+            try {
+                const json = JSON.parse(body);
+                for (let i = 0; i < json.length; i++) {
+                    const id = json[i].id ?? generateID();
+                    ids.push(id);
+                    columns[id] = json[i];
+                }
+                localStorage.OTDcolumns = JSON.stringify(columns);
+            } catch (e) {
+                console.error("Failed to save TweetDeck columns:", e);
             }
-            xhr.storage.ids = ids;
-            localStorage.OTDcolumns = JSON.stringify(columns);
-            console.log('columns push', json, ids);
-            return body;
+            return {
+                status: 200,
+                body: ids,
+                headers: { "x-td-mtime": new Date().toISOString() },
+            };
         },
-        afterRequest: (xhr) => {
-            return xhr.storage.ids;
-        }
     },
-    // tweetdeck stuff
+
+    // TweetDeck static / config endpoints
     {
+        method: "GET",
         path: "/decider",
-        method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            console.log("Got decider");
-            return {"decider":{"tweetdeck_subsequent_follows":true,"scheduler_write":true,"in_reply_to_indicator":true,"enable_cors_firefox":true,"create_moment":true,"simplified_edit_collection_flow":true,"suggest_refresh":true,"poll_streamed_feed_favorites":true,"disable_oauth_echo":true,"scheduler_read_visible":true,"upload_big_gifs":true,"cookie_force_migrate":true,"action_retweeted_retweet":true,"native_animated_gifs":true,"touchdeck_sidebar_v2":true,"account_settings_join_team_flow":true,"enable_rewrite_columns":true,"touchdeck_font_size_v2":true,"touchdeck_search_v2":true,"disable_typeahead_search_with_feather_v2":true,"dataminr_proxied_auth_flow":true,"disable_streaming":true,"abuse_emergency_filter_info":true,"poll_streamed_feed_home":true,"compose_quoted_tweet_as_attachment":true,"send_twitter_auth_type_header":true,"dataminr":true,"heartfave_animation":true,"touchdeck_column_options_v2":true,"tweets_emoji":true,"column_unread_bar":true,"with_video_upload":true,"continuous_pipeline_staging":true,"universal_search_timelines":true,"machine_translated_tweets":true,"hashflags":true,"scheduler_read_background":true,"cookie_streaming":true,"poll_streamed_feed_usertweets":true,"faster_notifications":true,"disable_scheduled_messages":true,"streamed_chirp_lookup_metrics":true,"tweet_up_to_four_images":true,"sample_failed_requests":true,"iq_tweets":true,"add_column_by_url_query_param":true,"use_twitter_api_sync":true,"track_search_engagement":true,"quote_tweet_read":true,"cookie_access_tweetdeck":true,"account_settings_redesign":true,"windows_migration_logged_in_2":true,"tweetstorms":true,"action_favorited_retweet":true,"tweetdeck_subsequent_likes":true,"touchdeck_tweet_controls_v3":true,"trends_tailored":true,"live_video_timelines":true,"slow_collection_refresh":true,"fetch_entire_blocklist":true,"report_flow_iframe":true,"tweet_hide_suffix":true,"windows_migration_warning_2":true,"version_poll_force_upgrade":true,"quote_tweet_write":true,"poll_cards_enabled":true,"version_poll":true,"migrate_chrome_app_session_to_web":true,"add_account":true,"disable_quote_tweet_unavailable_msg":true,"convert_new_oauth_account_to_contributor":true,"iq_rts":true,"migrate_mac_app_session_to_web_gt_3_9_482":true,"enable_cors_2":true,"windows_migration_logged_out_2":true,"simplified_replies":true,"scheduler_write_media":true,"multi_photo_media_grid":true,"touchdeck_modals_v2":true,"non_destructive_chirp_rerender":true,"touchdeck_dropdowns_v2":true,"umf_prompts":true,"cramming":true,"trends_regional":true,"cookie_td_cookie_migration":true,"universal_search_timelines_by_id":true,"add_account_via_xauth_2":true,"native_video":true,"chirp_lateness_metric":true,"upload_use_sru":true,"mute_conversation":true,"action_quoted_tweet":true,"dm_rounded_avatars":true,"compose_character_limit_do_not_count_attachments":true,"touchdeck_compose_v2":true,"autocomplete_remote_sources":true,"cards_enabled_detail_view":true}};
-        },
+        handle: async () => ({ status: 200, body: buildDeciderPayload() }),
     },
     {
+        method: "GET",
         path: "/web/dist/version.json",
-        method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            console.log("Got version.json");
-            return {"version":"4.0.220811153004","minimum":"4.0.190610153508"};
-        },
+        handle: async () => ({ status: 200, body: { version: "4.0.220811153004", minimum: "4.0.190610153508" } }),
     },
     {
+        method: "GET",
         path: "/1.1/help/settings.json",
-        method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            console.log("Got settings.json");
-            return {"versions":{"feature_switches":"a6da3a3fb61e9c1423276a8df0da3258980b42cf","experiments":"a6da3a3fb61e9c1423276a8df0da3258980b42cf","settings":"a88b5266c59f52ccf8a8f1fd85f2b92a"},"config":{"live_engagement_in_column_8020":{"value":"live_engagement_enabled"},"tweetdeck_activity_streaming":{"value":false},"tweetdeck_content_render_search_tweets":{"value":true},"tweetdeck_live_engagements":{"value":true},"tweetdeck_scheduled_new_api":{"value":true},"tweetdeck_trends_column":{"value":true},"twitter_text_emoji_counting_enabled":{"value":true}},"impression_pointers":{}};
-        },
+        handle: async () => ({
+            status: 200,
+            body: {
+                versions: {
+                    feature_switches: "a6da3a3fb61e9c1423276a8df0da3258980b42cf",
+                    experiments: "a6da3a3fb61e9c1423276a8df0da3258980b42cf",
+                    settings: "a88b5266c59f52ccf8a8f1fd85f2b92a",
+                },
+                config: {
+                    live_engagement_in_column_8020: { value: "live_engagement_enabled" },
+                    tweetdeck_activity_streaming: { value: false },
+                    tweetdeck_content_render_search_tweets: { value: true },
+                    tweetdeck_live_engagements: { value: true },
+                    tweetdeck_scheduled_new_api: { value: true },
+                    tweetdeck_trends_column: { value: false },
+                    twitter_text_emoji_counting_enabled: { value: true },
+                },
+                impression_pointers: {},
+            },
+        }),
     },
     {
-        path: "/i/jot",
         method: "GET",
-        openHandler: () => {},
-        sendHandler: emulateResponse,
-        afterRequest: (xhr) => {
-            return "";
-        },
+        path: "/1.1/help/configuration.json",
+        handle: async () => ({
+            status: 200,
+            body: {
+                characters_reserved_per_media: 24,
+                dm_text_character_limit: 10000,
+                max_media_per_upload: 4,
+                photo_size_limit: 16777216,
+                short_url_length: 23,
+                short_url_length_https: 23,
+            },
+        }),
+    },
+
+    // Graceful empty/stub responses for Twitter 1.1 features not exposed in Xitter /api/v1
+    {
+        method: /^(GET|POST)$/,
+        path: /^\/(i\/jot|scribe)/,
+        handle: async () => ({ status: 200, body: "" }),
+    },
+    {
+        method: /^(GET|POST)$/,
+        path: /^\/1\.1\/collections\/.*\.json$/,
+        handle: async () => ({ status: 404, body: "" }),
+    },
+    {
+        method: "GET",
+        path: /^\/1\.1\/(blocks\/ids|mutes\/users\/ids|friendships\/no_retweets\/ids)\.json$/,
+        handle: async () => ({
+            status: 200,
+            body: { ids: [], next_cursor: 0, next_cursor_str: "0", previous_cursor: 0, previous_cursor_str: "0" },
+        }),
+    },
+    {
+        method: "GET",
+        path: "/1.1/mutes/advanced_filters.json",
+        handle: async () => ({ status: 200, body: { filters: [] } }),
+    },
+    {
+        method: "GET",
+        path: /^\/1\.1\/(saved_searches\/list|lists\/list|lists\/ownerships|lists\/subscriptions|lists\/memberships|lists\/statuses|favorites\/list|statuses\/bookmarks|activity\/by_friends|activity\/by_me|users\/contributees|users\/contributors|schedule\/status\/list|trends\/available|trends\/place|trends\/plus)\.json$/,
+        handle: async () => ({ status: 200, body: [] }),
+    },
+    {
+        method: "GET",
+        path: /^\/1\.1\/dm\/(user_inbox|user_updates)\.json$/,
+        handle: async () => ({
+            status: 200,
+            body: {
+                inbox_initial_state: {
+                    cursor: "0",
+                    last_seen_event_id: "0",
+                    trusted_last_seen_event_id: "0",
+                    untrusted_last_seen_event_id: "0",
+                    inbox_timelines: {
+                        trusted: { status: "AT_END" },
+                        untrusted: { status: "AT_END" },
+                    },
+                    entries: [],
+                    users: {},
+                    conversations: {},
+                },
+                user_events: {
+                    cursor: "0",
+                    last_seen_event_id: "0",
+                    trusted_last_seen_event_id: "0",
+                    untrusted_last_seen_event_id: "0",
+                    entries: [],
+                    users: {},
+                    conversations: {},
+                },
+            },
+        }),
+    },
+    {
+        method: /^(GET|POST)$/,
+        path: /^\/1\.1\/live_pipeline\//,
+        handle: async () => ({ status: 200, body: {} }),
+    },
+    {
+        method: "GET",
+        path: "/1.1/translations/show.json",
+        handle: async () => ({ status: 404, body: { errors: [{ code: 34, message: "Translation is not supported by the Xitter API." }] } }),
     },
 ];
 
-// wrap the XMLHttpRequest
-XMLHttpRequest = function () {
-    return new Proxy(new OriginalXHR(), {
-        open(method, url, async, username = null, password = null) {
-            this.modMethod = method;
-            this.modUrl = url;
-            this.originalUrl = url;
-            this.modReqHeaders = {};
-            this.storage = {};
+function matchRoute(method, pathname) {
+    const upperMethod = (method || "GET").toUpperCase();
+    for (const route of apiRoutes) {
+        const methodMatch = typeof route.method === "string"
+            ? route.method.toUpperCase() === upperMethod
+            : route.method.test(upperMethod);
+        if (!methodMatch) continue;
+        if (typeof route.path === "string") {
+            if (route.path === pathname) return { route, match: [pathname] };
+        } else if (route.path instanceof RegExp) {
+            const m = route.path.exec(pathname);
+            if (m) return { route, match: m };
+        }
+    }
+    return null;
+}
 
+function shouldInterceptUnmatched(parsedUrl) {
+    const host = parsedUrl.hostname.toLowerCase();
+    const path = parsedUrl.pathname;
+    if (
+        host === "api.twitter.com" ||
+        host === "api.x.com" ||
+        host === "upload.twitter.com" ||
+        host === "upload.x.com" ||
+        host === "tweetdeck.twitter.com" ||
+        host === "userstream.twitter.com" ||
+        host === `api.${XITTER_HOST}` ||
+        host === `upload.${XITTER_HOST}` ||
+        host === "api.xitter.sackettalum.net" ||
+        host === "upload.xitter.sackettalum.net" ||
+        host === "api.xitter.space" ||
+        host === "upload.xitter.space"
+    ) {
+        return true;
+    }
+    if (
+        (host === XITTER_HOST || host === "xitter.sackettalum.net" || host === "xitter.space") &&
+        (path.startsWith("/1.1/") || path.startsWith("/2/") || path.startsWith("/i/api/") || path.startsWith("/i/media/") || path === "/decider" || path === "/i/jot" || path === "/scribe")
+    ) {
+        return true;
+    }
+    return false;
+}
 
+// Intercept fetch for legacy TweetDeck endpoints like live_pipeline
+window.fetch = function(input, init) {
+    try {
+        const urlStr = typeof input === "string" ? input : input?.url || "";
+        const parsed = new URL(urlStr, location.href);
+        if (
+            parsed.pathname.startsWith("/1.1/live_pipeline/") ||
+            parsed.hostname === `api.${XITTER_HOST}` ||
+            parsed.hostname === "api.xitter.sackettalum.net" ||
+            parsed.hostname === "api.xitter.space"
+        ) {
+            return Promise.resolve(new Response("{}", {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            }));
+        }
+    } catch (e) {}
+    return nativeFetch(input, init);
+};
+
+// Wrap XMLHttpRequest to route all TweetDeck API calls through https://xitter.sackettalum.net/api/v1
+const OriginalXHR = XMLHttpRequest;
+
+function dispatchXhrEvent(proxy, state, type, isProgress = false) {
+    const evt = isProgress
+        ? new ProgressEvent(type, { lengthComputable: true, loaded: 1, total: 1 })
+        : new Event(type);
+    const propHandler = state.onHandlers[`on${type}`];
+    if (typeof propHandler === "function") {
+        try {
+            propHandler.call(proxy, evt);
+        } catch (e) {
+            console.error(`XHR on${type} error:`, e);
+        }
+    }
+    const list = state.listeners.get(type);
+    if (list) {
+        for (const fn of Array.from(list)) {
             try {
-                let parsedUrl = new URL(url);
-                this.proxyRoute = proxyRoutes.find((route) => {
-                    if(!route) return false;
-                    if (route.method.toUpperCase() !== method.toUpperCase()) return false;
-                    if (typeof route.path === "string") {
-                        return route.path === parsedUrl.pathname;
-                    } else if (route.path instanceof RegExp) {
-                        return route.path.test(parsedUrl.pathname);
-                    }
-                });
+                if (typeof fn === "function") fn.call(proxy, evt);
+                else if (fn && typeof fn.handleEvent === "function") fn.handleEvent(evt);
             } catch (e) {
-                console.error(e);
+                console.error(`XHR ${type} listener error:`, e);
             }
-            if (this.proxyRoute && this.proxyRoute.beforeRequest) {
-                this.proxyRoute.beforeRequest(this);
-            }
+        }
+    }
+}
 
-            // both handlers must be set, because if openHandler never opens the request 'send' will always error
-            if(this.proxyRoute && this.proxyRoute.openHandler && this.proxyRoute.sendHandler) {
-                this.proxyRoute.openHandler(this, this.modMethod, this.modUrl, async, username, password);
-            } else {
-                this.open(this.modMethod, this.modUrl, async, username, password);
-            }
-        },
-        setRequestHeader(name, value) {
-            this.modReqHeaders[name] = value;
-        },
-        async send(body = null) {
-            let parsedUrl = new URL(this.modUrl);
-            let method = this.modMethod;
-            if(!method) {
-                method = "GET";
-            } else {
-                method = method.toUpperCase();
-            }
-            if(
-                this.readyState === 1 &&
-                (
-                    this.modUrl.includes("api.twitter.com") || 
-                    this.modUrl.includes("api.x.com") || 
-                    this.modUrl.includes("twitter.com/i/api") ||
-                    this.modUrl.includes("x.com/i/api")
-                )
-            ) {
-                if(localStorage.device_id) this.setRequestHeader('X-Client-UUID', localStorage.device_id);
-                if(Date.now() - OTD_INIT_TIME < 3000 && !window.solveChallenge) {
-                    console.log('waiting for challenge');
-                    let i = 0;
-                    while(!window.solveChallenge && i++ < 50) {
-                        await new Promise(resolve => setTimeout(resolve, 100));
-                    }
-                }
-                if(window.solveChallenge) {
+XMLHttpRequest = function XitterXMLHttpRequest() {
+    const realXhr = new OriginalXHR();
+    const state = {
+        emulated: false,
+        routeMatch: null,
+        method: "GET",
+        url: "",
+        parsedUrl: null,
+        reqHeaders: {},
+        readyState: 0,
+        status: 0,
+        statusText: "",
+        responseText: "",
+        responseHeaders: {},
+        responseType: "",
+        timeout: 0,
+        withCredentials: false,
+        aborted: false,
+        abortController: null,
+        onHandlers: {},
+        listeners: new Map(),
+    };
+
+    const proxy = new Proxy(realXhr, {
+        get(target, prop) {
+            if (prop === "open") {
+                return function(method, url, async = true, username = null, password = null) {
+                    state.method = (method || "GET").toUpperCase();
+                    state.url = String(url);
+                    state.reqHeaders = {};
+                    state.aborted = false;
                     try {
-                        this.setRequestHeader('x-client-transaction-id', await solveChallenge(parsedUrl.pathname, method));
+                        state.parsedUrl = new URL(state.url, location.href);
                     } catch (e) {
-                        // if(localStorage.secureRequests) {
-                            console.error(`Challenge error for ${method} ${parsedUrl.pathname}:`, e);
-                            throw e;
-                        // }
+                        state.parsedUrl = null;
                     }
-                }
-            }
-            if (this.proxyRoute && this.proxyRoute.beforeSendHeaders) {
-                this.proxyRoute.beforeSendHeaders(this);
-            }
-            try {
-                for (const [name, value] of Object.entries(this.modReqHeaders)) {
-                    this.setRequestHeader(name, value);
-                }
-            } catch(e) {
-                if(!String(e).includes('OPENED')) {
-                    console.error(e);
-                }
-            }
-            if (this.proxyRoute && this.proxyRoute.beforeSendBody) {
-                body = this.proxyRoute.beforeSendBody(this, body);
-            }
-            if(this.proxyRoute && this.proxyRoute.sendHandler) {
-                this.proxyRoute.sendHandler(this, body);
-            } else {
-                this.send(body);
-            }
-        },
-        get(xhr, key) {
-            if (!key in xhr) return undefined;
-            if (key === "responseText" && xhr._responseText) return xhr._responseText;
-            if (key === "responseText") return this.interceptResponseText(xhr);
-            if (key === "readyState" && xhr._readyState) return xhr._readyState;
-            if (key === "status" && xhr._status) return xhr._status;
-            if (key === "statusText" && (xhr._statusText || xhr._status)) return xhr._statusText ? xhr._statusText : xhr._status+"";
 
-            let value = xhr[key];
-            if (typeof value === "function") {
-                value = this[key] || value;
-                return (...args) => value.apply(xhr, args);
-            } else {
-                return value;
+                    if (state.parsedUrl) {
+                        state.routeMatch = matchRoute(state.method, state.parsedUrl.pathname);
+                        state.emulated = Boolean(state.routeMatch) || shouldInterceptUnmatched(state.parsedUrl);
+                    } else {
+                        state.routeMatch = null;
+                        state.emulated = false;
+                    }
+
+                    if (state.emulated) {
+                        state.readyState = 1;
+                        dispatchXhrEvent(proxy, state, "readystatechange");
+                        return;
+                    }
+
+                    return target.open(method, url, async, username, password);
+                };
             }
-        },
-        set(xhr, key, value) {
-            if (key in xhr) {
-                xhr[key] = value;
+
+            if (prop === "setRequestHeader") {
+                return function(name, value) {
+                    state.reqHeaders[String(name).toLowerCase()] = String(value);
+                    if (state.emulated) return;
+                    return target.setRequestHeader(name, value);
+                };
+            }
+
+            if (prop === "addEventListener") {
+                return function(type, listener, options) {
+                    if (!state.listeners.has(type)) state.listeners.set(type, new Set());
+                    state.listeners.get(type).add(listener);
+                    return target.addEventListener(type, listener, options);
+                };
+            }
+
+            if (prop === "removeEventListener") {
+                return function(type, listener, options) {
+                    state.listeners.get(type)?.delete(listener);
+                    return target.removeEventListener(type, listener, options);
+                };
+            }
+
+            if (prop === "abort") {
+                return function() {
+                    if (state.emulated) {
+                        state.aborted = true;
+                        state.abortController?.abort();
+                        state.readyState = 0;
+                        dispatchXhrEvent(proxy, state, "abort", true);
+                        dispatchXhrEvent(proxy, state, "loadend", true);
+                        return;
+                    }
+                    return target.abort();
+                };
+            }
+
+            if (prop === "send") {
+                return function(body = null) {
+                    if (!state.emulated) {
+                        return target.send(body);
+                    }
+
+                    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+                    state.abortController = controller;
+
+                    let timeoutId = null;
+                    if (state.timeout > 0 && controller) {
+                        timeoutId = setTimeout(() => {
+                            if (state.aborted) return;
+                            state.aborted = true;
+                            controller.abort();
+                            state.readyState = 4;
+                            state.status = 0;
+                            dispatchXhrEvent(proxy, state, "timeout", true);
+                            dispatchXhrEvent(proxy, state, "loadend", true);
+                        }, state.timeout);
+                    }
+
+                    (async () => {
+                        try {
+                            let result;
+                            if (state.routeMatch) {
+                                result = await state.routeMatch.route.handle({
+                                    method: state.method,
+                                    url: state.parsedUrl,
+                                    pathname: state.parsedUrl.pathname,
+                                    searchParams: state.parsedUrl.searchParams,
+                                    match: state.routeMatch.match,
+                                    headers: state.reqHeaders,
+                                    body,
+                                    signal: controller?.signal,
+                                });
+                            } else {
+                                console.warn(`[Xitter OTD] Unhandled legacy endpoint: ${state.method} ${state.parsedUrl?.pathname}`);
+                                result = { status: 200, body: {} };
+                            }
+
+                            if (timeoutId) clearTimeout(timeoutId);
+                            if (state.aborted) return;
+
+                            state.status = result?.status ?? 200;
+                            state.statusText = state.status >= 200 && state.status < 300 ? "OK" : String(state.status);
+                            state.responseHeaders = {
+                                "content-type": "application/json",
+                                ...(result?.headers || {}),
+                            };
+                            const respBody = result?.body;
+                            state.responseText = respBody === undefined || respBody === null
+                                ? ""
+                                : typeof respBody === "string"
+                                    ? respBody
+                                    : JSON.stringify(respBody);
+
+                            state.readyState = 2;
+                            dispatchXhrEvent(proxy, state, "readystatechange");
+                            state.readyState = 3;
+                            dispatchXhrEvent(proxy, state, "readystatechange");
+                            state.readyState = 4;
+                            dispatchXhrEvent(proxy, state, "readystatechange");
+                            dispatchXhrEvent(proxy, state, "load", true);
+                            dispatchXhrEvent(proxy, state, "loadend", true);
+                        } catch (err) {
+                            if (timeoutId) clearTimeout(timeoutId);
+                            if (state.aborted) return;
+                            console.error(`[Xitter OTD] API route error (${state.method} ${state.parsedUrl?.pathname}):`, err);
+                            state.status = 500;
+                            state.statusText = "Internal Error";
+                            state.responseHeaders = { "content-type": "application/json" };
+                            state.responseText = JSON.stringify({ errors: [{ code: 131, message: err?.message || "API error" }] });
+                            state.readyState = 4;
+                            dispatchXhrEvent(proxy, state, "readystatechange");
+                            dispatchXhrEvent(proxy, state, "error", true);
+                            dispatchXhrEvent(proxy, state, "loadend", true);
+                        }
+                    })();
+                };
+            }
+
+            if (prop === "getResponseHeader") {
+                return function(name) {
+                    if (state.emulated) {
+                        const key = String(name || "").toLowerCase();
+                        return Object.prototype.hasOwnProperty.call(state.responseHeaders, key)
+                            ? state.responseHeaders[key]
+                            : null;
+                    }
+                    return target.getResponseHeader(name);
+                };
+            }
+
+            if (prop === "getAllResponseHeaders") {
+                return function() {
+                    if (state.emulated) {
+                        return Object.entries(state.responseHeaders)
+                            .filter(([, v]) => v !== undefined && v !== null)
+                            .map(([k, v]) => `${k}: ${v}`)
+                            .join("\r\n");
+                    }
+                    return target.getAllResponseHeaders();
+                };
+            }
+
+            if (state.emulated) {
+                if (prop === "readyState") return state.readyState;
+                if (prop === "status") return state.status;
+                if (prop === "statusText") return state.statusText;
+                if (prop === "responseText") return state.responseText;
+                if (prop === "response") {
+                    if (state.responseType === "json") {
+                        try {
+                            return JSON.parse(state.responseText);
+                        } catch (e) {
+                            return null;
+                        }
+                    }
+                    return state.responseText;
+                }
+                if (prop === "responseURL") return state.url;
+                if (prop === "responseType") return state.responseType;
+                if (prop === "timeout") return state.timeout;
+                if (prop === "withCredentials") return state.withCredentials;
+                if (typeof prop === "string" && prop.startsWith("on")) {
+                    return state.onHandlers[prop] ?? null;
+                }
+            }
+
+            const value = target[prop];
+            if (typeof value === "function") {
+                return value.bind(target);
             }
             return value;
         },
-        interceptResponseText(xhr) {
-            if (xhr.proxyRoute && xhr.proxyRoute.afterRequest) {
-                let out = xhr.proxyRoute.afterRequest(xhr);
-                if (typeof out === "object") {
-                    return JSON.stringify(out);
-                } else {
-                    return out;
-                }
+        set(target, prop, value) {
+            if (prop === "responseType") {
+                state.responseType = value;
+                if (!state.emulated) target[prop] = value;
+                return true;
             }
-            return xhr.responseText;
-        },
-        getResponseHeader(name) {
-            let override = this.responseHeaderOverride ? this.responseHeaderOverride : this.proxyRoute ? this.proxyRoute.responseHeaderOverride : undefined;
-            if(this.proxyRoute && override) {
-                for(let header in override) {
-                    if(header.toLowerCase() === name.toLowerCase()) {
-                        return override[header](this.getResponseHeader(header));
-                    }
-                }
+            if (prop === "timeout") {
+                state.timeout = value;
+                if (!state.emulated) target[prop] = value;
+                return true;
             }
-            return this.getResponseHeader(name);
-        },
-        getAllResponseHeaders() {
-            let headers = this.getAllResponseHeaders();
-
-            let override = this.responseHeaderOverride ? this.responseHeaderOverride : this.proxyRoute ? this.proxyRoute.responseHeaderOverride : undefined;
-            if (this.proxyRoute && override) {
-                let splitHeaders = headers.split("\r\n");
-                let objHeaders = {};
-                for (let header of splitHeaders) {
-                    let splitHeader = header.split(": ");
-                    let headerName = splitHeader[0];
-                    let headerValue = splitHeader[1];
-                    objHeaders[headerName.toLowerCase()] = headerValue;
-                }
-                for(let header in override) {
-                    objHeaders[header.toLowerCase()] = override[header](objHeaders[header.toLowerCase()], objHeaders);
-                }
-                headers = Object.entries(objHeaders).filter(([_, value]) => value).map(([name, value]) => `${name}: ${value}`).join("\r\n");
+            if (prop === "withCredentials") {
+                state.withCredentials = value;
+                if (!state.emulated) target[prop] = value;
+                return true;
             }
-
-            return headers;
+            if (typeof prop === "string" && prop.startsWith("on")) {
+                state.onHandlers[prop] = value;
+                target[prop] = value;
+                return true;
+            }
+            if (prop in target) {
+                target[prop] = value;
+            }
+            return true;
         },
     });
+
+    return proxy;
 };
+
+XMLHttpRequest.UNSENT = 0;
+XMLHttpRequest.OPENED = 1;
+XMLHttpRequest.HEADERS_RECEIVED = 2;
+XMLHttpRequest.LOADING = 3;
+XMLHttpRequest.DONE = 4;
+
+window.exportState = exportState;
+window.importState = importState;
+window.__XITTER_OTD__ = {
+    XITTER_ORIGIN,
+    XITTER_API,
+    extractTextEntities,
+    xitterUserToLegacy,
+    xitterPostToLegacy,
+    matchRoute,
+    formatTwitterStyle,
+};
+})();

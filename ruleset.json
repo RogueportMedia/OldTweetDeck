@@ -16,7 +16,7 @@
             ]
         },
         "condition": {
-            "urlFilter": "https://twitter.com/i/tweetdeck",
+            "urlFilter": "||xitter.sackettalum.net/i/tweetdeck",
             "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "xmlhttprequest", "other"]
         }
     },
@@ -37,43 +37,7 @@
             ]
         },
         "condition": {
-            "urlFilter": "https://x.com/i/tweetdeck",
-            "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "xmlhttprequest", "other"]
-        }
-    },
-    {
-        "id": 3,
-        "priority": 1,
-        "action": {
-            "type": "redirect",
-            "redirect": { "url": "https://x.com/i/tweetdeck" }
-        },
-        "condition": {
-            "urlFilter": "*://tweetdeck.com/*",
-            "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "xmlhttprequest", "other"]
-        }
-    },
-    {
-        "id": 4,
-        "priority": 1,
-        "action": {
-            "type": "redirect",
-            "redirect": { "url": "https://x.com/i/tweetdeck" }
-        },
-        "condition": {
-            "urlFilter": "*://tweetdeck.x.com/*",
-            "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "xmlhttprequest", "other"]
-        }
-    },
-    {
-        "id": 5,
-        "priority": 1,
-        "action": {
-            "type": "redirect",
-            "redirect": { "url": "https://x.com/i/tweetdeck" }
-        },
-        "condition": {
-            "urlFilter": "*://tweetdeck.twitter.com/*",
+            "urlFilter": "||xitter.space/i/tweetdeck",
             "resourceTypes": ["main_frame", "sub_frame", "stylesheet", "script", "image", "font", "xmlhttprequest", "other"]
         }
     }

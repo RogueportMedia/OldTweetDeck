@@ -1,16 +1,14 @@
 setTimeout(function () {
-    document.title = "TweetDeck";
+    document.title = "TweetDeck · Sackett Alumni Xitter";
 
     var icon = document.createElement("link");
-    icon.type = "image/x-icon";
+    icon.type = "image/png";
     icon.rel = "shortcut icon";
-    icon.href = "https://ton.twimg.com/tweetdeck-web/favicon.b5a6cafd56.ico";
+    icon.href = "https://xitter.sackettalum.net/public/favicon.png";
     document.getElementsByTagName("head")[0].appendChild(icon);
 }, 3000);
 
-if(location.hostname === 'twitter.com' && location.pathname === '/i/tweetdeck') {
-    location.replace(`https://x.com/i/tweetdeck`)
-}
+// Running on https://xitter.sackettalum.net/i/tweetdeck
 
 setInterval(() => {
     if(localStorage.OTDenableAutoExpand !== "1") {
@@ -32,18 +30,18 @@ function expandTweet(e, tweet_id) {
     e.target.onclick = null;
 
     var xhr = new XMLHttpRequest();
-    xhr.open("GET", `https://api.${location.hostname}/1.1/statuses/show/${tweet_id}.json`, true);
+    xhr.open("GET", `https://${location.hostname}/1.1/statuses/show/${tweet_id}.json`, true);
     xhr.setRequestHeader("X-Twitter-Active-User", "yes");
     xhr.setRequestHeader("X-Twitter-Auth-Type", "OAuth2Session");
     xhr.setRequestHeader("X-Twitter-Client-Language", "en");
     xhr.setRequestHeader(
         "Authorization",
-        "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+        "Bearer xitter_67f99b7e5bcfaf971086936497939040279df6e7faf0bc75ab47370ad27d4fd3"
     );
     xhr.setRequestHeader(
         "X-Csrf-Token",
         (function () {
-            var csrf = document.cookie.match(/(?:^|;\s*)ct0=([0-9a-f]+)\s*(?:;|$)/);
+            var csrf = document.cookie.match(/(?:^|;\s*)ct0=([^;\s]+)/);
             return csrf ? csrf[1] : "";
         })()
     );
@@ -66,18 +64,18 @@ function expandTweet(e, tweet_id) {
 function follow(screen_name) {
     return new Promise(function (resolve, reject) {
         var xhr = new XMLHttpRequest();
-        xhr.open("POST", `https://api.${location.hostname}/1.1/friendships/create.json`, true);
+        xhr.open("POST", `https://${location.hostname}/1.1/friendships/create.json`, true);
         xhr.setRequestHeader("X-Twitter-Active-User", "yes");
         xhr.setRequestHeader("X-Twitter-Auth-Type", "OAuth2Session");
         xhr.setRequestHeader("X-Twitter-Client-Language", "en");
         xhr.setRequestHeader(
             "Authorization",
-            "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+            "Bearer xitter_67f99b7e5bcfaf971086936497939040279df6e7faf0bc75ab47370ad27d4fd3"
         );
         xhr.setRequestHeader(
             "X-Csrf-Token",
             (function () {
-                var csrf = document.cookie.match(/(?:^|;\s*)ct0=([0-9a-f]+)\s*(?:;|$)/);
+                var csrf = document.cookie.match(/(?:^|;\s*)ct0=([^;\s]+)/);
                 return csrf ? csrf[1] : "";
             })()
         );
@@ -109,12 +107,12 @@ document.body.addEventListener("click", function (e) {
         xhr.setRequestHeader("Content-Type", "application/json");
         xhr.setRequestHeader(
             "Authorization",
-            "Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+            "Bearer xitter_67f99b7e5bcfaf971086936497939040279df6e7faf0bc75ab47370ad27d4fd3"
         );
         xhr.setRequestHeader(
             "X-Csrf-Token",
             (function () {
-                var csrf = document.cookie.match(/(?:^|;\s*)ct0=([0-9a-f]+)\s*(?:;|$)/);
+                var csrf = document.cookie.match(/(?:^|;\s*)ct0=([^;\s]+)/);
                 return csrf ? csrf[1] : "";
             })()
         );
@@ -971,7 +969,7 @@ document.body.addEventListener("click", function (e) {
                 w = /\B(?=(\d{3})+(?!\d))/g,
                 b = /^[@\uff20]?/,
                 y =
-                    /^https?:\/\/twitter\.com\/([a-zA-Z0-9_-]+)(?:(?:\/status(?:es)?\/([0-9]+))?|(?:(\/(?:lists|timelines)\/)|\/)?([a-zA-Z0-9_-]+))\/?(\?.*)?$/,
+                    /^https?:\/\/(?:xitter\.sackettalum\.net|xitter\.space|twitter\.com|x\.com)\/([a-zA-Z0-9_-]+)(?:(?:\/status(?:es)?\/([0-9]+))?|(?:(\/(?:lists|timelines)\/)|\/)?([a-zA-Z0-9_-]+))\/?(\?.*)?$/,
                 _ = [
                     "404",
                     "500",
@@ -1374,7 +1372,7 @@ document.body.addEventListener("click", function (e) {
                     return "Bearer " + TD.config.bearer_token;
                 },
                 getCsrfTokenHeader: function () {
-                    var e = document.cookie.match(/(?:^|;\s*)ct0=([0-9a-f]+)\s*(?:;|$)/);
+                    var e = document.cookie.match(/(?:^|;\s*)ct0=([^;\s]+)/);
                     return e ? e[1] : "";
                 },
                 visibilityChangeEventName: function () {
@@ -4284,7 +4282,7 @@ document.body.addEventListener("click", function (e) {
                         : void 0;
                 }),
                 (i.linkClick = function (e, t) {
-                    var n = "twitter.com" === (0, l.default)(e).domain().toLowerCase();
+                    var n = "xitter.sackettalum.net" === (0, l.default)(e).domain().toLowerCase();
                     if (
                         (b({
                             page: "main",
@@ -7453,7 +7451,7 @@ document.body.addEventListener("click", function (e) {
                     r = e.emojifiedName || s.default.cleanWithEmoji(e.name),
                     a = e.screenName || e.screen_name;
                 return n.default.render("text/user_link_fullname", {
-                    profileUrl: "https://twitter.com/" + a,
+                    profileUrl: "https://xitter.sackettalum.net/" + a,
                     name: r,
                     withBold: i,
                     unsafe: !0,
@@ -9080,17 +9078,17 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         e.exports = {
             minimum_version: "4.0.190610153508",
-            web_root: "https://tweetdeck.twitter.com",
-            api_root: "https://tweetdeck.twitter.com",
-            twitter_api_base: `https://api.${location.hostname}`,
+            web_root: "https://xitter.sackettalum.net",
+            api_root: "https://xitter.sackettalum.net",
+            twitter_api_base: "https://xitter.sackettalum.net",
             twitter_api_version: "1.1",
-            twitter_stream_base: "https://userstream.twitter.com",
-            twitter_upload_base: `https://upload.${location.hostname}`,
+            twitter_stream_base: "https://xitter.sackettalum.net",
+            twitter_upload_base: "https://xitter.sackettalum.net",
             td_create_key: "WRaMQNHU2Jy51bhFEL3C",
             td_create_secret: "MiLkmD1t1xlZqKoLLY8ScxX5gwpOQsjBopZcV4KLcuo=",
             // bearer_token: "AAAAAAAAAAAAAAAAAAAAAF7aAAAAAAAASCiRjWvh7R5wxaKkFp7MM%2BhYBqM%3DbQ0JPmjU9F6ZoMhDfI4uTNAaQuTDm2uO9x3WFVr2xBZ2nhjdP0",
             bearer_token:
-                "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA",
+                "xitter_67f99b7e5bcfaf971086936497939040279df6e7faf0bc75ab47370ad27d4fd3",
             mapbox_access_token:
                 "pk.eyJ1IjoidHdpdHRlcmdlbzQ0YWJjN2IiLCJhIjoiY2lyNmY4bzlkMDBkc2cybmZ0ZDhmOXpiOSJ9.ZqJPuJTqqxFLO0oUD0zFAw",
             client_name: "blackbird",
@@ -11475,7 +11473,7 @@ document.body.addEventListener("click", function (e) {
                                             "a",
                                             (0, l.default)(
                                                 {
-                                                    href: "https://twitter.com/i/moments/" + e,
+                                                    href: "https://xitter.sackettalum.net/i/moments/" + e,
                                                     target: "_blank",
                                                     rel: "url noopener noreferrer",
                                                     className: "flex flex-column flex-auto",
@@ -11492,7 +11490,7 @@ document.body.addEventListener("click", function (e) {
                                             "a",
                                             (0, l.default)(
                                                 {
-                                                    href: "https://twitter.com/i/events/" + e,
+                                                    href: "https://xitter.sackettalum.net/i/events/" + e,
                                                     target: "_blank",
                                                     rel: "url noopener noreferrer",
                                                     className: "flex flex-column flex-auto",
@@ -11890,7 +11888,7 @@ document.body.addEventListener("click", function (e) {
                             this.trigger("uiUnblockAction", t);
                             break;
                         case this.attr.states.me:
-                            TD.util.openURL("https://twitter.com/settings/profile");
+                            TD.util.openURL("https://xitter.sackettalum.net/settings/profile");
                     }
                     e.stopPropagation();
                 }),
@@ -13907,7 +13905,7 @@ document.body.addEventListener("click", function (e) {
                                 (this.created = new Date().getTime()),
                                 (this.query = encodeURIComponent(this.name)),
                                 this.url ||
-                                    (this.url = "http://search.twitter.com/search?q=" + this.query),
+                                    (this.url = "https://xitter.sackettalum.net/search?q=" + this.query),
                                 this.promotedContent &&
                                     this.promotedContent.description &&
                                     (this.description = TD.util.escape(
@@ -14347,27 +14345,11 @@ document.body.addEventListener("click", function (e) {
         var n = i(109),
             s = {
                 getLoginUrl: function (e) {
-                    e = e || {};
-                    var t = new n(window.location.href);
-                    t.setQuery({
-                        via_twitter_login: !0,
-                    });
-                    var i = new n("https://mobile.twitter.com/login");
-                    return (
-                        i.setQuery({
-                            hide_message: !0,
-                            redirect_after_login: t.href(),
-                        }),
-                        e.usernameOrEmail &&
-                            i.setQuery({
-                                username_or_email: e.usernameOrEmail,
-                            }),
-                        i.href()
-                    );
+                    return "https://xitter.sackettalum.net/i/tweetdeck?reauth=1";
                 },
                 getLogoutUrl: function () {
                     var e = new n(window.location.href),
-                        t = new n("https://mobile.twitter.com/logout");
+                        t = new n("https://xitter.sackettalum.net/logout");
                     return (
                         t.setQuery({
                             redirect_after_logout: e.href(),
@@ -17965,7 +17947,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '{{#user}} <header class="tweet-header padding-bm position-rel"> <a href="#" class="js-in-reply-to-remove pull-right compose-reply-tweet-remove margin-axs"><i class="icon icon-close"></i></a> <a class="account-link link-complex block txt-ellipsis margin-r--10" href="https://twitter.com/{{screenName}}" rel="user" target="_blank"> <img class="compose-reply-avatar avatar size24" src="{{profileImageURL}}" width="24" height="24"> <b class="fullname link-complex-target">{{name}}</b> {{#isVerified}}<i class="js-show-tip sprite sprite-verified-mini" title="{{_i}}Verified account{{/i}}"></i>{{/isVerified}} <span class="username txt-mute {{#isVerified}}block{{/isVerified}}">@{{screenName}}</span> </a> </header> {{/user}} <div class="tweet-body"> <p class="js-tweet-text tweet-text with-linebreaks">{{{htmlText}}}</p> </div> <div class="replyto-caret"></div>');
+                '{{#user}} <header class="tweet-header padding-bm position-rel"> <a href="#" class="js-in-reply-to-remove pull-right compose-reply-tweet-remove margin-axs"><i class="icon icon-close"></i></a> <a class="account-link link-complex block txt-ellipsis margin-r--10" href="https://xitter.sackettalum.net/{{screenName}}" rel="user" target="_blank"> <img class="compose-reply-avatar avatar size24" src="{{profileImageURL}}" width="24" height="24"> <b class="fullname link-complex-target">{{name}}</b> {{#isVerified}}<i class="js-show-tip sprite sprite-verified-mini" title="{{_i}}Verified account{{/i}}"></i>{{/isVerified}} <span class="username txt-mute {{#isVerified}}block{{/isVerified}}">@{{screenName}}</span> </a> </header> {{/user}} <div class="tweet-body"> <p class="js-tweet-text tweet-text with-linebreaks">{{{htmlText}}}</p> </div> <div class="replyto-caret"></div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18089,7 +18071,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="Card-video"> {{#cardUsePublishedVideo}} <iframe class="Card-videoIframe" src="https://twitter.com/i/videos/{{tweetId}}?square_corners=1"></iframe> {{/cardUsePublishedVideo}} {{^cardUsePublishedVideo}} {{! This component currently doesn\'t need cross-frame communication. The `json_rpc=1` param silences XDM setup errors. In the URL below, the inline Mustache comments allow for slightly more readable code formatting with line breaks, rather than one enormous line. }} <iframe class="Card-videoIframe" {{#cardVideoPosterImageOnly}}data-{{/cardVideoPosterImageOnly}}src="https://twitter.com/i/videos/static?{{! }}json_rpc=1&square_corners=1{{! }}{{#cardVideoPosterImageOnly}}&autoplay=1{{/cardVideoPosterImageOnly}}{{! }}{{#posterImageUrl}}&image_src={{posterImageUrl}}{{/posterImageUrl}}{{! }}{{#videoUrl}}&video_url={{videoUrl}}{{/videoUrl}}{{! }}{{#visitCallToActionUrl}}&visit_cta_url={{visitCallToActionUrl}}{{/visitCallToActionUrl}}{{! }}{{#vmapUrl}}&vmap_url={{vmapUrl}}{{/vmapUrl}}{{! }}{{#watchNowCallToActionUrl}}&watch_now_cta_url={{watchNowCallToActionUrl}}{{/watchNowCallToActionUrl}}{{! }}"></iframe> <button class="Card-videoPosterImageContainer"> <img alt="" class="Card-videoPosterImage" src="{{rawPosterImageUrl}}" /> <span class="Card-videoPosterImagePlayButton Icon Icon--playButton"></span> </button> {{/cardUsePublishedVideo}} </div>');
+                '<div class="Card-video"> {{#cardUsePublishedVideo}} <iframe class="Card-videoIframe" src="https://xitter.sackettalum.net/i/videos/{{tweetId}}?square_corners=1"></iframe> {{/cardUsePublishedVideo}} {{^cardUsePublishedVideo}} {{! This component currently doesn\'t need cross-frame communication. The `json_rpc=1` param silences XDM setup errors. In the URL below, the inline Mustache comments allow for slightly more readable code formatting with line breaks, rather than one enormous line. }} <iframe class="Card-videoIframe" {{#cardVideoPosterImageOnly}}data-{{/cardVideoPosterImageOnly}}src="https://xitter.sackettalum.net/i/videos/static?{{! }}json_rpc=1&square_corners=1{{! }}{{#cardVideoPosterImageOnly}}&autoplay=1{{/cardVideoPosterImageOnly}}{{! }}{{#posterImageUrl}}&image_src={{posterImageUrl}}{{/posterImageUrl}}{{! }}{{#videoUrl}}&video_url={{videoUrl}}{{/videoUrl}}{{! }}{{#visitCallToActionUrl}}&visit_cta_url={{visitCallToActionUrl}}{{/visitCallToActionUrl}}{{! }}{{#vmapUrl}}&vmap_url={{vmapUrl}}{{/vmapUrl}}{{! }}{{#watchNowCallToActionUrl}}&watch_now_cta_url={{watchNowCallToActionUrl}}{{/watchNowCallToActionUrl}}{{! }}"></iframe> <button class="Card-videoPosterImageContainer"> <img alt="" class="Card-videoPosterImage" src="{{rawPosterImageUrl}}" /> <span class="Card-videoPosterImagePlayButton Icon Icon--playButton"></span> </button> {{/cardUsePublishedVideo}} </div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18336,7 +18318,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="position-rel"> {{#useNativePlayer}} <video class="js-media-native-video" controlslist="nodownload" preload="auto" class="br--4" width="{{width}}" height="{{height}}" src="{{videoUrl}}" controls></video> {{/useNativePlayer}} {{^useNativePlayer}} <iframe src="https://twitter.com/i/videos/{{#isDM}}dm{{/isDM}}{{^isDM}}tweet{{/isDM}}/{{chirpId}}?image_src={{imageSrc}}&amp;media_id={{mediaId}}&amp;video_url={{videoUrl}}&amp;content_type={{contentType}}&amp;owner_id={{ownerId}}&amp;auto_buffer=1&amp;autoplay={{autoplay}}" class="js-media-native-video {{#isPossiblySensitive}}is-invisible{{/isPossiblySensitive}}" height="{{height}}" width="{{width}}" frameborder="0" scrolling="no" allowfullscreen style="margin: 0px; padding: 0px; border: 0px;"> </iframe> {{/useNativePlayer}} {{> status/media_sensitive}} </div>');
+                '<div class="position-rel"> {{#useNativePlayer}} <video class="js-media-native-video" controlslist="nodownload" preload="auto" class="br--4" width="{{width}}" height="{{height}}" src="{{videoUrl}}" controls></video> {{/useNativePlayer}} {{^useNativePlayer}} <iframe src="https://xitter.sackettalum.net/i/videos/{{#isDM}}dm{{/isDM}}{{^isDM}}tweet{{/isDM}}/{{chirpId}}?image_src={{imageSrc}}&amp;media_id={{mediaId}}&amp;video_url={{videoUrl}}&amp;content_type={{contentType}}&amp;owner_id={{ownerId}}&amp;auto_buffer=1&amp;autoplay={{autoplay}}" class="js-media-native-video {{#isPossiblySensitive}}is-invisible{{/isPossiblySensitive}}" height="{{height}}" width="{{width}}" frameborder="0" scrolling="no" allowfullscreen style="margin: 0px; padding: 0px; border: 0px;"> </iframe> {{/useNativePlayer}} {{> status/media_sensitive}} </div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18394,7 +18376,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<ul class="dropdown-text-large"> {{#isEmbeddable}} <li class="is-selectable"> <a href="#" data-action="embed"> <i class="icon icon-dropdown-context icon-share margin-rs"></i> {{_i}} {{>text/open_strong}}Embed{{>text/close_strong}} {{#isCustomTimeline}} Collection {{/isCustomTimeline}} {{^isCustomTimeline}} timeline {{/isCustomTimeline}} {{/i}} </a> </li> {{/isEmbeddable}} {{#isSearchColumn}} <li class="is-selectable"> <a href="#" data-action="copy-search-query"> <i class="icon icon-dropdown-context icon-share margin-rs"></i> {{_i}}{{>text/open_strong}}Copy{{>text/close_strong}} search query{{/i}} </a> </li> {{/isSearchColumn}} {{#isViewable}} <li class="is-selectable"> <a href="#" data-action="view-on-web"> <i class="icon icon-dropdown-context icon-twitter-bird margin-rs"></i> {{_i}}{{>text/open_strong}}View{{>text/close_strong}} on twitter.com{{/i}} </a> </li> {{/isViewable}} {{^isSearchColumn}} {{#isShareable}} <li class="is-selectable"> <a href="#" data-action="reference-to"> <i class="icon icon-dropdown-context icon-compose margin-rs"></i> {{_i}} {{>text/open_strong}}Tweet{{>text/close_strong}} about this {{#isCustomTimeline}} Collection {{/isCustomTimeline}} {{^isCustomTimeline}} timeline {{/isCustomTimeline}} {{/i}} </a> </li> {{/isShareable}} {{/isSearchColumn}} {{#canCreateMoment}} <li class="is-selectable"> <a href="#" data-action="moment"> <i class="icon icon-dropdown-context icon-lightning margin-rs"></i> {{_i}} {{>text/open_strong}}Create Moment{{>text/close_strong}} {{/i}} </a> </li> {{/canCreateMoment}} </ul>');
+                '<ul class="dropdown-text-large"> {{#isEmbeddable}} <li class="is-selectable"> <a href="#" data-action="embed"> <i class="icon icon-dropdown-context icon-share margin-rs"></i> {{_i}} {{>text/open_strong}}Embed{{>text/close_strong}} {{#isCustomTimeline}} Collection {{/isCustomTimeline}} {{^isCustomTimeline}} timeline {{/isCustomTimeline}} {{/i}} </a> </li> {{/isEmbeddable}} {{#isSearchColumn}} <li class="is-selectable"> <a href="#" data-action="copy-search-query"> <i class="icon icon-dropdown-context icon-share margin-rs"></i> {{_i}}{{>text/open_strong}}Copy{{>text/close_strong}} search query{{/i}} </a> </li> {{/isSearchColumn}} {{#isViewable}} <li class="is-selectable"> <a href="#" data-action="view-on-web"> <i class="icon icon-dropdown-context icon-twitter-bird margin-rs"></i> {{_i}}{{>text/open_strong}}View{{>text/close_strong}} on xitter.sackettalum.net{{/i}} </a> </li> {{/isViewable}} {{^isSearchColumn}} {{#isShareable}} <li class="is-selectable"> <a href="#" data-action="reference-to"> <i class="icon icon-dropdown-context icon-compose margin-rs"></i> {{_i}} {{>text/open_strong}}Tweet{{>text/close_strong}} about this {{#isCustomTimeline}} Collection {{/isCustomTimeline}} {{^isCustomTimeline}} timeline {{/isCustomTimeline}} {{/i}} </a> </li> {{/isShareable}} {{/isSearchColumn}} {{#canCreateMoment}} <li class="is-selectable"> <a href="#" data-action="moment"> <i class="icon icon-dropdown-context icon-lightning margin-rs"></i> {{_i}} {{>text/open_strong}}Create Moment{{>text/close_strong}} {{/i}} </a> </li> {{/canCreateMoment}} </ul>');
     },
     function (e, t, i) {
         "use strict";
@@ -18424,7 +18406,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="txt-size--11 padding-b--10 flex flex-row"> <div class="flex-shrink--0 margin-r--6"> <i class="icon icon-info icon-small"/> </div> <div> {{_i}} Your notification settings on <a rel="url noopener noreferrer" target="_blank" href="https://twitter.com/settings/notifications_timeline">Twitter.com</a> may be affecting the mentions you see here {{/i}} </div> </div>');
+                '<div class="txt-size--11 padding-b--10 flex flex-row"> <div class="flex-shrink--0 margin-r--6"> <i class="icon icon-info icon-small"/> </div> <div> {{_i}} Your notification settings on <a rel="url noopener noreferrer" target="_blank" href="https://xitter.sackettalum.net/settings/notifications_timeline">xitter.sackettalum.net</a> may be affecting the mentions you see here {{/i}} </div> </div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18440,13 +18422,13 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '{{#filters.length}} <div class="txt-size--13 padding-b--5"> <div class="txt-bold padding-b--3">{{_i}}Hiding notifications from users:{{/i}}</div> <ul> {{#filters}} <li class="padding-b--3"> <i class="icon icon-check notifications-info-icon"/> {{text}} </li> {{/filters}} </ul> </div> <div class="txt-size--11 padding-b--12"> {{_i}}These filters will not affect notifications from people you follow.{{/i}} <a rel="url noopener noreferrer" target="_blank" href="https://twitter.com/settings/notifications_timeline"> {{_i}}Update your preferences on Twitter.com{{/i}} </a> </div> {{/filters.length}}');
+                '{{#filters.length}} <div class="txt-size--13 padding-b--5"> <div class="txt-bold padding-b--3">{{_i}}Hiding notifications from users:{{/i}}</div> <ul> {{#filters}} <li class="padding-b--3"> <i class="icon icon-check notifications-info-icon"/> {{text}} </li> {{/filters}} </ul> </div> <div class="txt-size--11 padding-b--12"> {{_i}}These filters will not affect notifications from people you follow.{{/i}} <a rel="url noopener noreferrer" target="_blank" href="https://xitter.sackettalum.net/settings/notifications_timeline"> {{_i}}Update your preferences on Twitter.com{{/i}} </a> </div> {{/filters.length}}');
     },
     function (e, t, i) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="txt-size--11 padding-b--10 flex flex-row"> <div class="flex-shrink--0 margin-r--6"> <i class="icon icon-info icon-small"/> </div> <div> <div class="txt-size--13">Quality filter {{qualityFilterText}}</div> {{_i}}Improves the quality of Tweets you\'ll see.{{/i}} <a rel="url noopener noreferrer" target="_blank" href="https://twitter.com/settings/notifications_timeline"> {{_i}}Update your preferences on Twitter.com{{/i}} </a> </div> </div>');
+                '<div class="txt-size--11 padding-b--10 flex flex-row"> <div class="flex-shrink--0 margin-r--6"> <i class="icon icon-info icon-small"/> </div> <div> <div class="txt-size--13">Quality filter {{qualityFilterText}}</div> {{_i}}Improves the quality of Tweets you\'ll see.{{/i}} <a rel="url noopener noreferrer" target="_blank" href="https://xitter.sackettalum.net/settings/notifications_timeline"> {{_i}}Update your preferences on Twitter.com{{/i}} </a> </div> </div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18614,7 +18596,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="prf-meta cf"> <div class="prf-follow-state padding-al"> {{> follow_button}} </div> {{#profile}} <ul class="prf-stats"> <li> <a href="https://twitter.com/{{screenName}}" data-action="open" data-type="tweets" class="js-action-url" target="_blank"> {{_i}}Tweets{{/i}} <strong>{{prettyStatusesCount}}</strong> </a> </li> <li> <a href="{{getFriendURL}}" class="js-action-url" target="_blank"> {{_i}}Following{{/i}} <strong>{{prettyFriendsCount}}</strong> </a> </li> <li> <a href="{{getFollowerURL}}" class="js-action-url" target="_blank"> {{_i}}Followers{{/i}} <strong>{{prettyFollowersCount}}</strong> </a> </li> <li> <a href="{{getListedURL}}" class="js-action-url" target="_blank"> {{_i}}Listed{{/i}} <strong>{{prettyListedCount}}</strong> </a> </li> </ul> {{/profile}} </div>');
+                '<div class="prf-meta cf"> <div class="prf-follow-state padding-al"> {{> follow_button}} </div> {{#profile}} <ul class="prf-stats"> <li> <a href="https://xitter.sackettalum.net/{{screenName}}" data-action="open" data-type="tweets" class="js-action-url" target="_blank"> {{_i}}Tweets{{/i}} <strong>{{prettyStatusesCount}}</strong> </a> </li> <li> <a href="{{getFriendURL}}" class="js-action-url" target="_blank"> {{_i}}Following{{/i}} <strong>{{prettyFriendsCount}}</strong> </a> </li> <li> <a href="{{getFollowerURL}}" class="js-action-url" target="_blank"> {{_i}}Followers{{/i}} <strong>{{prettyFollowersCount}}</strong> </a> </li> <li> <a href="{{getListedURL}}" class="js-action-url" target="_blank"> {{_i}}Listed{{/i}} <strong>{{prettyListedCount}}</strong> </a> </li> </ul> {{/profile}} </div>');
     },
     function (e, t, i) {
         "use strict";
@@ -18702,7 +18684,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '{{#requireConsent}} <div data-testid="gdprConsentMessage" class="border-a--2 br--4 border-color-twitter-blue color-twitter-deep-black padding-a--15 txt-size--12"> <h2 class="color-twitter-blue txt-size--14 txt-bold">{{_i}}Updates to the Twitter Terms of Service and Privacy Policy{{/i}}</h2> <p class="nbfc txt-size--13 padding-tm"> {{_i}}Twitter is updating its{{/i}} <a href="https://twitter.com/tos#new" target="_blank"> {{_i}}Terms{{/i}} </a> {{_i}}and{{/i}} <a href="https://twitter.com/privacy" target="_blank">{{_i}}Privacy Policy{{/i}}</a>. {{_i}}To continue contributing to this team account in TweetDeck, you or the team account’s owner need to visit Twitter’s website and agree to the updated Terms and Privacy Policy.{{/i}} </p> <p class="nbfc txt-size--13 padding-tm"> {{_i}}For more information, visit the{{/i}} <a href="https://help.twitter.com/rules-and-policies/update-privacy-policy" target="_blank">{{_i}}Help Center{{/i}}</a>. </p> </div> {{/requireConsent}} {{#withManageTeam}} <div class="js-manage-team-disabled txt-size-variable--16 color-twitter-darker-gray margin-vm cf"> <div class="obj-left"> <i class="icon icon-small icon-user-team-mgr pull-right"></i> </div> <div class="nbfc"> <p class="nbfc txt-size--13 padding-txs">{{_i}}Team @{{screenName}}{{/i}}</p> <p class="nbfc txt-size--13 padding-ts"> {{_i}}You\'re on the team! Only admins of this account can manage the team.{{/i}} <a href="https://support.twitter.com/articles/20171753-using-team-accounts-on-tweetdeck" target="_blank" rel="url">{{_i}}Learn more{{/i}}</a>. </p> </div> <div class="margin-l--23 margin-t--5"> {{>settings/account_settings_remove_account}} </div> </div> <div class="js-manage-team link-complex txt-size-variable--16 margin-vm cf is-hidden"> <div class="obj-left"> <i class="icon icon-small icon-user-team-mgr pull-right"></i> </div> <div class="nbfc"> <p class="nbfc txt-size--13 padding-txs">{{_i}}Team @{{screenName}}{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts"> {{_i}}Invite colleagues to use Twitter as @{{screenName}} without sharing the password with them.{{/i}} </p> </div> <div class="margin-l--23 margin-t--5"> <button href="#" class="btn btn-primary js-account-action btn-on-dark txt-size--12" data-action="manageContributors" data-account-key="{{accountKey}}">{{_i}}Manage team{{/i}}</button> {{>settings/account_settings_remove_account}} </div> </div> {{/withManageTeam}} <a class="js-account-action link-complex txt-size-variable--16 margin-vm cf" href="#" data-action="setAccountSafeguard" data-account-key="{{accountKey}}"> <div class="obj-left"> <i class="icon icon-small icon-toggle-{{#isSafeguarded}}on{{/isSafeguarded}}{{^isSafeguarded}}off{{/isSafeguarded}} pull-right color-twitter-blue js-account-safeguard-switch" id="account-safeguard-{{accountKey}}"></i> </div> <div class="nbfc"> <p class="nbfc link-complex-target txt-size--13 padding-txs link-complex-target">{{_i}}Confirmation step{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}Add a confirmation step before Tweeting as{{/i}} @{{screenName}}</p> </div> </a> {{#isDefault}} <div class="txt-size-variable--16 margin-vm cf"> <div class="obj-left"> <i class="icon icon-small icon-toggle-on pull-right color-twitter-blue"></i> </div> <div class="nbfc padding-t--4"> <p class="nbfc txt-size--13">{{_i}}Default account{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}@{{screenName}} is your default account for new Tweets and searches{{/i}}</p> </div> </div> {{/isDefault}} {{^isDefault}} <a class="js-account-action link-complex txt-size-variable--16 margin-vm cf" href="#" data-action="setDefault" data-account-key="{{accountKey}}"> <div class="obj-left"> <i class="icon icon-small icon-toggle-{{#isDefault}}on{{/isDefault}}{{^isDefault}}off{{/isDefault}} pull-right color-twitter-blue"></i> </div> <div class="nbfc padding-t--4"> <p class="nbfc link-complex-target txt-size--13 link-complex-target">{{_i}}Default account{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}Set @{{screenName}} as your default account for new Tweets and searches{{/i}}</p> </div> </a> {{/isDefault}}');
+                '{{#requireConsent}} <div data-testid="gdprConsentMessage" class="border-a--2 br--4 border-color-twitter-blue color-twitter-deep-black padding-a--15 txt-size--12"> <h2 class="color-twitter-blue txt-size--14 txt-bold">{{_i}}Updates to the Twitter Terms of Service and Privacy Policy{{/i}}</h2> <p class="nbfc txt-size--13 padding-tm"> {{_i}}Twitter is updating its{{/i}} <a href="https://xitter.sackettalum.net/tos#new" target="_blank"> {{_i}}Terms{{/i}} </a> {{_i}}and{{/i}} <a href="https://xitter.sackettalum.net/privacy" target="_blank">{{_i}}Privacy Policy{{/i}}</a>. {{_i}}To continue contributing to this team account in TweetDeck, you or the team account’s owner need to visit Twitter’s website and agree to the updated Terms and Privacy Policy.{{/i}} </p> <p class="nbfc txt-size--13 padding-tm"> {{_i}}For more information, visit the{{/i}} <a href="https://help.twitter.com/rules-and-policies/update-privacy-policy" target="_blank">{{_i}}Help Center{{/i}}</a>. </p> </div> {{/requireConsent}} {{#withManageTeam}} <div class="js-manage-team-disabled txt-size-variable--16 color-twitter-darker-gray margin-vm cf"> <div class="obj-left"> <i class="icon icon-small icon-user-team-mgr pull-right"></i> </div> <div class="nbfc"> <p class="nbfc txt-size--13 padding-txs">{{_i}}Team @{{screenName}}{{/i}}</p> <p class="nbfc txt-size--13 padding-ts"> {{_i}}You\'re on the team! Only admins of this account can manage the team.{{/i}} <a href="https://support.twitter.com/articles/20171753-using-team-accounts-on-tweetdeck" target="_blank" rel="url">{{_i}}Learn more{{/i}}</a>. </p> </div> <div class="margin-l--23 margin-t--5"> {{>settings/account_settings_remove_account}} </div> </div> <div class="js-manage-team link-complex txt-size-variable--16 margin-vm cf is-hidden"> <div class="obj-left"> <i class="icon icon-small icon-user-team-mgr pull-right"></i> </div> <div class="nbfc"> <p class="nbfc txt-size--13 padding-txs">{{_i}}Team @{{screenName}}{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts"> {{_i}}Invite colleagues to use Twitter as @{{screenName}} without sharing the password with them.{{/i}} </p> </div> <div class="margin-l--23 margin-t--5"> <button href="#" class="btn btn-primary js-account-action btn-on-dark txt-size--12" data-action="manageContributors" data-account-key="{{accountKey}}">{{_i}}Manage team{{/i}}</button> {{>settings/account_settings_remove_account}} </div> </div> {{/withManageTeam}} <a class="js-account-action link-complex txt-size-variable--16 margin-vm cf" href="#" data-action="setAccountSafeguard" data-account-key="{{accountKey}}"> <div class="obj-left"> <i class="icon icon-small icon-toggle-{{#isSafeguarded}}on{{/isSafeguarded}}{{^isSafeguarded}}off{{/isSafeguarded}} pull-right color-twitter-blue js-account-safeguard-switch" id="account-safeguard-{{accountKey}}"></i> </div> <div class="nbfc"> <p class="nbfc link-complex-target txt-size--13 padding-txs link-complex-target">{{_i}}Confirmation step{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}Add a confirmation step before Tweeting as{{/i}} @{{screenName}}</p> </div> </a> {{#isDefault}} <div class="txt-size-variable--16 margin-vm cf"> <div class="obj-left"> <i class="icon icon-small icon-toggle-on pull-right color-twitter-blue"></i> </div> <div class="nbfc padding-t--4"> <p class="nbfc txt-size--13">{{_i}}Default account{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}@{{screenName}} is your default account for new Tweets and searches{{/i}}</p> </div> </div> {{/isDefault}} {{^isDefault}} <a class="js-account-action link-complex txt-size-variable--16 margin-vm cf" href="#" data-action="setDefault" data-account-key="{{accountKey}}"> <div class="obj-left"> <i class="icon icon-small icon-toggle-{{#isDefault}}on{{/isDefault}}{{^isDefault}}off{{/isDefault}} pull-right color-twitter-blue"></i> </div> <div class="nbfc padding-t--4"> <p class="nbfc link-complex-target txt-size--13 link-complex-target">{{_i}}Default account{{/i}}</p> <p class="nbfc color-twitter-darker-gray txt-size--13 padding-ts">{{_i}}Set @{{screenName}} as your default account for new Tweets and searches{{/i}}</p> </div> </a> {{/isDefault}}');
     },
     function (e, t, i) {
         "use strict";
@@ -18732,7 +18714,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<fieldset id="global_filter_settings"> <legend class="frm-legend">{{_i}}Mute Settings{{/i}}</legend> <div class="control-group"> <label for="filter-types" class="control-label">{{_i}}Mute{{/i}}</label> <div class="controls"> <select name="filter" class="js-filter-types"> <option value="phrase">{{_i}}Words or phrases{{/i}}</option> <option value="source">{{_i}}Tweet Source{{/i}}</option> </select> </div> </div> <div class="control-group"> <label for="filter-input" class="control-label">{{_i}}Matching{{/i}}</label> <div class="controls"> <input class="js-filter-input" name="filter-input" size="30" type="text" placeholder="{{placeholderText}}"> </div> </div> <div class="control-group"> <div class="controls js-add-filter-container"></div> </div> <div class="js-filter-list"></div> <div class="divider-bar"></div> <div class="txt-size--12"> <i class="icon icon-info icon-large obj-left color-twitter-gray margin-t---5"></i> <p class="nbfc margin-t--2"> {{_i}}User mutes work across TweetDeck & Twitter. To review your list of user mutes visit <a href="https://twitter.com/settings/muted" target="_blank" rel="url">twitter.com/settings/muted</a>.{{/i}} </p> </div> </fieldset>');
+                '<fieldset id="global_filter_settings"> <legend class="frm-legend">{{_i}}Mute Settings{{/i}}</legend> <div class="control-group"> <label for="filter-types" class="control-label">{{_i}}Mute{{/i}}</label> <div class="controls"> <select name="filter" class="js-filter-types"> <option value="phrase">{{_i}}Words or phrases{{/i}}</option> <option value="source">{{_i}}Tweet Source{{/i}}</option> </select> </div> </div> <div class="control-group"> <label for="filter-input" class="control-label">{{_i}}Matching{{/i}}</label> <div class="controls"> <input class="js-filter-input" name="filter-input" size="30" type="text" placeholder="{{placeholderText}}"> </div> </div> <div class="control-group"> <div class="controls js-add-filter-container"></div> </div> <div class="js-filter-list"></div> <div class="divider-bar"></div> <div class="txt-size--12"> <i class="icon icon-info icon-large obj-left color-twitter-gray margin-t---5"></i> <p class="nbfc margin-t--2"> {{_i}}User mutes work across TweetDeck & Twitter. To review your list of user mutes visit <a href="https://xitter.sackettalum.net/settings/muted" target="_blank" rel="url">twitter.com/settings/muted</a>.{{/i}} </p> </div> </fieldset>');
     },
     function (e, t, i) {
         "use strict";
@@ -19280,7 +19262,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://www.twitter.com/{{screenName}}/followers_you_follow" target="_blank">{{_i}}more{{/i}}</a>');
+                '<a href="https://xitter.sackettalum.net/{{screenName}}/followers_you_follow" target="_blank">{{_i}}more{{/i}}</a>');
     },
     function (e, t, i) {
         "use strict";
@@ -19308,19 +19290,19 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<div class="color-twitter-darker-gray txt-size--12 width--430 margin-a-auto padding-t--5 padding-b--10"> <p> {{_i}}By clicking “Try it now”, you agree to the {{/i}}<a href="https://help.twitter.com/en/rules-and-policies/tweetdeck-preview-terms" target="_blank">{{_i}}TweetDeck Preview Terms{{/i}}</a>{{_i}}, which incorporate our {{/i}}<a href="https://twitter.com/tos" target="_blank">{{_i}}Twitter Terms of Service{{/i}}</a>{{_i}}, as well as our {{/i}}<a href="https://twitter.com/privacy" target="_blank">{{_i}}Privacy Policy{{/i}}</a>. </p> </div>');
+                '<div class="color-twitter-darker-gray txt-size--12 width--430 margin-a-auto padding-t--5 padding-b--10"> <p> {{_i}}By clicking “Try it now”, you agree to the {{/i}}<a href="https://help.twitter.com/en/rules-and-policies/tweetdeck-preview-terms" target="_blank">{{_i}}TweetDeck Preview Terms{{/i}}</a>{{_i}}, which incorporate our {{/i}}<a href="https://xitter.sackettalum.net/tos" target="_blank">{{_i}}Twitter Terms of Service{{/i}}</a>{{_i}}, as well as our {{/i}}<a href="https://xitter.sackettalum.net/privacy" target="_blank">{{_i}}Privacy Policy{{/i}}</a>. </p> </div>');
     },
     function (e, t, i) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://twitter.com/{{#user}}{{screenName}}{{/user}}/lists/{{slug}}" rel="list" data-screen-name="{{#user}}{{screenName}}{{/user}}" data-slug="{{slug}}" target="_blank">{{name}}</a>');
+                '<a href="https://xitter.sackettalum.net/{{#user}}{{screenName}}{{/user}}/lists/{{slug}}" rel="list" data-screen-name="{{#user}}{{screenName}}{{/user}}" data-slug="{{slug}}" target="_blank">{{name}}</a>');
     },
     function (e, t, i) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://twitter.com/{{#user}}{{screenName}}{{/user}}/lists/{{slug}}" rel="list" data-screen-name="{{#user}}{{screenName}}{{/user}}" data-slug="{{slug}}" target="_blank">{{fullName}}</a>');
+                '<a href="https://xitter.sackettalum.net/{{#user}}{{screenName}}{{/user}}/lists/{{slug}}" rel="list" data-screen-name="{{#user}}{{screenName}}{{/user}}" data-slug="{{slug}}" target="_blank">{{fullName}}</a>');
     },
     function (e, t, i) {
         "use strict";
@@ -19342,7 +19324,7 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://twitter.com/{{#user}}{{screenName}}{{/user}}/{{slug}}" rel="user" data-user-name="{{#user}}{{screenName}}{{/user}}" class="link-complex" target="_blank"><span>@</span><span class="link-complex-target">{{#user}}{{screenName}}{{/user}}</span></a>');
+                '<a href="https://xitter.sackettalum.net/{{#user}}{{screenName}}{{/user}}/{{slug}}" rel="user" data-user-name="{{#user}}{{screenName}}{{/user}}" class="link-complex" target="_blank"><span>@</span><span class="link-complex-target">{{#user}}{{screenName}}{{/user}}</span></a>');
     },
     function (e, t, i) {
         "use strict";
@@ -19356,13 +19338,13 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://twitter.com/search?q={{escapedSymbol}}{{searchTerm}}" rel="hashtag" target="_blank" class="link-complex"><span class="hash">{{symbol}}</span><span class="link-complex-target">{{searchTerm}}</span>{{>text/hashflag}}</a>');
+                '<a href="https://xitter.sackettalum.net/search?q={{escapedSymbol}}{{searchTerm}}" rel="hashtag" target="_blank" class="link-complex"><span class="hash">{{symbol}}</span><span class="link-complex-target">{{searchTerm}}</span>{{>text/hashflag}}</a>');
     },
     function (e, t, i) {
         "use strict";
         i.r(t),
             (t.default =
-                '<a href="https://twitter.com/{{screenName}}" rel="user" target="_blank">{{{emojifiedName}}}</a>');
+                '<a href="https://xitter.sackettalum.net/{{screenName}}" rel="user" target="_blank">{{{emojifiedName}}}</a>');
     },
     function (e, t, i) {
         "use strict";
@@ -19594,8 +19576,8 @@ document.body.addEventListener("click", function (e) {
             debug_checks: !0,
             scribe_debug_level: 0,
             flight_debug: !1,
-            web_root: "https://tweetdeck.localhost.twitter.com",
-            api_root: "https://tweetdeck.localhost.twitter.com",
+            web_root: "https://xitter.sackettalum.net",
+            api_root: "https://xitter.sackettalum.net",
             internal_build: !0,
             decider_overlay: {},
         });
@@ -22232,7 +22214,7 @@ document.body.addEventListener("click", function (e) {
                     void 0 === this.options.url
                         ? this.options.useAjax
                             ? (this.options.url = this.SCRIBE_API_ENDPOINT)
-                            : (this.options.url = "https://twitter.com" + this.SCRIBE_API_ENDPOINT)
+                            : (this.options.url = "https://xitter.sackettalum.net" + this.SCRIBE_API_ENDPOINT)
                         : (this.options.url = this.options.url
                               .replace(/^[a-z]+:/g, n)
                               .replace(/\/$/, "")),
@@ -23095,7 +23077,7 @@ document.body.addEventListener("click", function (e) {
                             (t.act_as_user_id = this.attr.accountUserId),
                         (0, d.isStaticCard)(this.props.card) && (t.static_view = !0);
                     var i = this.attr.id,
-                        n = (0, c.default)("https://twitter.com/i/cards/tfw/v1/" + i).search(t);
+                        n = (0, c.default)("https://xitter.sackettalum.net/i/cards/tfw/v1/" + i).search(t);
                     return n.toString();
                 }),
                 (this.checkCard = function () {
@@ -23430,7 +23412,7 @@ document.body.addEventListener("click", function (e) {
                 "a",
                 (0, n.default)(
                     {
-                        href: "https://twitter.com/" + t,
+                        href: "https://xitter.sackettalum.net/" + t,
                         rel: "user",
                         target: "_blank",
                     },
@@ -32834,7 +32816,7 @@ document.body.addEventListener("click", function (e) {
                 // if(window.chrome && window.chrome.runtime && window.chrome.runtime.getURL) {
                 //     t = `${chrome.runtime.getURL('/files/decider.json')}?identifier=` + e;
                 // } else {
-                    t = "https://tweetdeck.twitter.com/decider?identifier=" + e;
+                    t = "https://xitter.sackettalum.net/decider?identifier=" + e;
                 // }
                 return h.drequest(
                     t,
@@ -37142,7 +37124,7 @@ document.body.addEventListener("click", function (e) {
                     }),
                     (this.updateAccountFromVerifySuccess = function (e, t) {
                         if(!t || !t.screen_name) {
-                            throw new Error("No user found for some reason. Visiting x.com usually fixes this.");
+                            throw new Error("No user found. Please sign in with Xitter OAuth 2.");
                         }
                         e.setUsername(t.screen_name),
                             e.setName(t.name),
@@ -37617,7 +37599,7 @@ document.body.addEventListener("click", function (e) {
                     e.source &&
                         ((this.sourceNoHTML = e.source.replace(/<[^>]*>/g, "")),
                         (this.sourceUrl =
-                            "https://help.twitter.com/en/using-twitter/how-to-tweet#source-labels")),
+                            "https://xitter.sackettalum.net/api")),
                     this._addPrettyEngagementCounts(e),
                     (this.inReplyToUserID = e.in_reply_to_user_id_str),
                     (this.inReplyToScreenName = e.in_reply_to_screen_name),
@@ -37691,7 +37673,7 @@ document.body.addEventListener("click", function (e) {
                     r.source &&
                         ((this.sourceNoHTML = r.source.replace(/<[^>]*>/g, "")),
                         (this.sourceUrl =
-                            "https://help.twitter.com/en/using-twitter/how-to-tweet#source-labels")),
+                            "https://xitter.sackettalum.net/api")),
                     this._addPrettyEngagementCounts(r),
                     (this.inReplyToUserID = r.in_reply_to_user_id_str),
                     (this.inReplyToScreenName = r.in_reply_to_screen_name),
@@ -37775,7 +37757,7 @@ document.body.addEventListener("click", function (e) {
                 if (cleanText.endsWith("…")) {
                     if (this.text.length >= 100 && this.text.length < 400) {
                         let id = this.retweetedStatus ? this.retweetedStatus.id : this.id;
-                        this.htmlText += ` <a href="https://twitter.com/${this.user ? this.user.screenName : "i"}/status/${id}" onclick="expandTweet(event, '${id}')" class="expand-tweet" data-clicked="false">Expand tweet</a>`;
+                        this.htmlText += ` <a href="https://xitter.sackettalum.net/${this.user ? this.user.screenName : "i"}/status/${id}" onclick="expandTweet(event, '${id}')" class="expand-tweet" data-clicked="false">Expand tweet</a>`;
                     }
                 }
             }),
@@ -37846,7 +37828,7 @@ document.body.addEventListener("click", function (e) {
             }),
             (TD.services.TwitterStatus.prototype.getLocationSearchEncodedURL = function () {
                 return (
-                    "https://twitter.com/search?q=" +
+                    "https://xitter.sackettalum.net/search?q=" +
                     encodeURIComponent('near:"' + this.getLocationFullName() + '"')
                 );
             }),
@@ -37917,7 +37899,7 @@ document.body.addEventListener("click", function (e) {
             }),
             (TD.services.TwitterStatus.prototype.getChirpURL = function () {
                 var e = this.getMainTweet();
-                return "https://twitter.com/" + e.user.screenName + "/status/" + e.id;
+                return "https://xitter.sackettalum.net/" + e.user.screenName + "/status/" + e.id;
             }),
             (TD.services.TwitterStatus.prototype.getTrueID = function () {
                 var e = this.getMainTweet();
@@ -37925,7 +37907,7 @@ document.body.addEventListener("click", function (e) {
             }),
             (TD.services.TwitterStatus.prototype.getLightChirpURL = function () {
                 var e = this.getMainTweet();
-                return "twitter.com/" + e.user.screenName + "/status/" + e.id;
+                return "xitter.sackettalum.net/" + e.user.screenName + "/status/" + e.id;
             }),
             (TD.services.TwitterStatus.prototype.getLocalizedLanguageName = function () {
                 var e = TD.languages.getLanguageFromISOCode(this.getMainTweet().lang);
@@ -40720,7 +40702,7 @@ document.body.addEventListener("click", function (e) {
                     })),
                     (this.id = e.id_str),
                     (this.screenName = e.screen_name ? e.screen_name.trim() : ""),
-                    (this.profileURL = "https://twitter.com/" + this.screenName),
+                    (this.profileURL = "https://xitter.sackettalum.net/" + this.screenName),
                     (this.profileImageURL = e.profile_image_url_https),
                     (this.avatarSuffixRegex = TD.services.TwitterUser.NORMAL_SUFFIX_REGEXP),
                     TD.util.isRetina() &&
@@ -40785,7 +40767,7 @@ document.body.addEventListener("click", function (e) {
                     )),
                     (this.id = s),
                     (this.screenName = r.screen_name ? r.screen_name.trim() : ""),
-                    (this.profileURL = "https://twitter.com/" + this.screenName),
+                    (this.profileURL = "https://xitter.sackettalum.net/" + this.screenName),
                     (this.profileImageURL = r.profile_image_url_https),
                     (this.avatarSuffixRegex = TD.services.TwitterUser.NORMAL_SUFFIX_REGEXP),
                     TD.util.isRetina() &&
@@ -41458,7 +41440,7 @@ document.body.addEventListener("click", function (e) {
                 throw new Error("TwitterAction.isOwnChirp not implemented");
             }),
             (TD.services.TwitterAction.prototype.getChirpURL = function () {
-                return "https://twitter.com/activity";
+                return "https://xitter.sackettalum.net/activity";
             }),
             (TD.services.TwitterAction.prototype.getCreator = function () {
                 throw new Error("TwitterAction.getCreator not implemented");
@@ -42356,7 +42338,7 @@ document.body.addEventListener("click", function (e) {
                         emojifiedName: r.default.cleanWithEmoji(this.account.getName()),
                         isProtected: this.account.getIsPrivate(),
                         isVerified: this.account.getIsVerified(),
-                        profileURL: "https://twitter.com/" + this.account.getUsername(),
+                        profileURL: "https://xitter.sackettalum.net/" + this.account.getUsername(),
                     }),
                     (this.token = TD.core.sha1([this.id].join(":"))),
                     this
@@ -42428,7 +42410,7 @@ document.body.addEventListener("click", function (e) {
                         emojifiedName: r.default.cleanWithEmoji(this.account.getName()),
                         isProtected: this.account.getIsPrivate(),
                         isVerified: this.account.getIsVerified(),
-                        profileURL: "https://twitter.com/" + this.account.getUsername(),
+                        profileURL: "https://xitter.sackettalum.net/" + this.account.getUsername(),
                     }),
                     (this.token = TD.core.sha1([this.id].join(":"))),
                     this
@@ -42660,12 +42642,12 @@ document.body.addEventListener("click", function (e) {
                     (this.dataminr.allRelatedTermsQuery = this.getQueryStringForAllRelatedTerms()),
                     (this.dataminr.anyRelatedTermsQuery = this.getQueryStringForAnyRelatedTerms()),
                     (this.dataminr.allRelatedTermsTwitterUrl = TD.net.util.addURLParam(
-                        "https://twitter.com/search",
+                        "https://xitter.sackettalum.net/search",
                         "q",
                         this.dataminr.allRelatedTermsQuery
                     )),
                     (this.dataminr.anyRelatedTermsTwitterUrl = TD.net.util.addURLParam(
-                        "https://twitter.com/search",
+                        "https://xitter.sackettalum.net/search",
                         "q",
                         this.dataminr.anyRelatedTermsQuery
                     )),
@@ -42693,7 +42675,7 @@ document.body.addEventListener("click", function (e) {
                 function (e) {
                     (e.query = -1 !== e.text.indexOf(" ") ? '"' + e.text + '"' : e.text),
                         (e.twitterUrl = TD.net.util.addURLParam(
-                            "https://twitter.com/search",
+                            "https://xitter.sackettalum.net/search",
                             "q",
                             e.query
                         ));
@@ -48968,7 +48950,7 @@ document.body.addEventListener("click", function (e) {
                         columnId: t.columnId,
                         column: r,
                         url:
-                            "https://tweetdeck.twitter.com/#column=" +
+                            "https://xitter.sackettalum.net/i/tweetdeck#column=" +
                             TD.core.base64.encode((0, n.default)(r)),
                     });
                 }),
@@ -49144,7 +49126,7 @@ document.body.addEventListener("click", function (e) {
                                     },
                                     short_url_length: 23,
                                     transformedURLLength: 23,
-                                    client_event_url: "https://twitter.com/scribe",
+                                    client_event_url: "https://xitter.sackettalum.net/scribe",
                                 })
                                 .publishReplay(1)
                                 .refCount()
@@ -52977,7 +52959,7 @@ document.body.addEventListener("click", function (e) {
                             queryParams: {
                                 return_url: e,
                             },
-                            baseUrl: "https://twitter.com/i/flow/consent_flow",
+                            baseUrl: "https://xitter.sackettalum.net/i/flow/consent_flow",
                             callbackUrl: e,
                         };
                     (0, a.observedPopup)(t).then(
@@ -55646,7 +55628,7 @@ document.body.addEventListener("click", function (e) {
                                     "Every account you’re using in TweetDeck will need to agree to the\n                        updated Terms and Privacy Policy on {{{twitterLink}}}. Only people\n                        with account passwords can complete the process.",
                                     {
                                         twitterLink:
-                                            '<a class="color-twitter-white link-current-color link-underline" href="https://twitter.com">Twitter.com</a>',
+                                            '<a class="color-twitter-white link-current-color link-underline" href="https://xitter.sackettalum.net">xitter.sackettalum.net</a>',
                                     }
                                 ),
                             },
@@ -56992,7 +56974,7 @@ document.body.addEventListener("click", function (e) {
                     (this.getCustomTimelinePermalinkURL = function () {
                         var e = this.getCustomTimelineDataForPermalink(),
                             t = m.default.toURLFromRaw(
-                                "https://twitter.com/{{username}}/timelines/{{id}}",
+                                "https://xitter.sackettalum.net/{{username}}/timelines/{{id}}",
                                 {
                                     username: e.username,
                                     id: e.id,
@@ -57003,7 +56985,7 @@ document.body.addEventListener("click", function (e) {
                     (this.getCustomTimelinePermalinkURLWithDescription = function () {
                         var e = this.getCustomTimelineDataForPermalink(),
                             t = m.default.toHtmlFromRaw(
-                                "“{{name}}” - @{{username}} “https://twitter.com/{{username}}/timelines/{{id}}”",
+                                "“{{name}}” - @{{username}} “https://xitter.sackettalum.net/{{username}}/timelines/{{id}}”",
                                 {
                                     name: e.name,
                                     username: e.username,
@@ -60931,7 +60913,7 @@ document.body.addEventListener("click", function (e) {
         var l = "https://publish.twitter.com/",
             c = function (e) {
                 return (
-                    "https://twitter.com/" +
+                    "https://xitter.sackettalum.net/" +
                     TD.storage.accountController.get(e.getAccountKey()).getUsername()
                 );
             };
@@ -62597,7 +62579,7 @@ document.body.addEventListener("click", function (e) {
                                                     cardContext: {
                                                         tweetId: t,
                                                         tweetPermalink:
-                                                            "https://twitter.com/" +
+                                                            "https://xitter.sackettalum.net/" +
                                                             a +
                                                             "/status/" +
                                                             t,
@@ -62697,7 +62679,7 @@ document.body.addEventListener("click", function (e) {
                                     t = e.trend,
                                     i = e.card,
                                     n = t.name,
-                                    s = "https://twitter.com/search?q=" + t.query;
+                                    s = "https://xitter.sackettalum.net/search?q=" + t.query;
                                 return d.default.createElement(
                                     "div",
                                     {
@@ -66330,7 +66312,7 @@ document.body.addEventListener("click", function (e) {
                                             [
                                                 "<!DOCTYPE html>",
                                                 '<meta charset="utf-8">',
-                                                '<base href="https://tweetdeck.twitter.com">',
+                                                '<base href="https://xitter.sackettalum.net">',
                                                 '<meta name="twitter:widgets:csp" content="on">',
                                                 t.html,
                                             ].join("\n")
@@ -67050,8 +67032,8 @@ document.body.addEventListener("click", function (e) {
         "use strict";
         var n = i(109),
             s = {
-                baseUrl: "https://x.com/i/safety/report_story",
-                completeUrl: "https://x.com/i/safety/report_story_complete",
+                baseUrl: "https://xitter.sackettalum.net/i/safety/report_story",
+                completeUrl: "https://xitter.sackettalum.net/i/safety/report_story_complete",
                 getReportUrl: function (e) {
                     return e.reportedTweetId ? s.getReportTweetUrl(e) : s.getReportUserUrl(e);
                 },
@@ -67253,7 +67235,7 @@ document.body.addEventListener("click", function (e) {
                         if (!n.hasClass("is-disabled")) {
                             switch (this.state.relationship) {
                                 case "me":
-                                    TD.util.openURL("https://twitter.com/settings/profile");
+                                    TD.util.openURL("https://xitter.sackettalum.net/settings/profile");
                                     break;
                                 case "blocked":
                                     this.attr.userToFollow.unblock(i, null, function () {
@@ -67851,7 +67833,7 @@ document.body.addEventListener("click", function (e) {
                                 id: "yes-button",
                                 action: "url-ext",
                                 label: (0, r.default)("Visit Suspended Accounts Help page"),
-                                url: "https://twitter.com/account/suspended_help",
+                                url: "https://xitter.sackettalum.net/account/suspended_help",
                             },
                         ],
                     };
@@ -75119,7 +75101,7 @@ document.body.addEventListener("click", function (e) {
                     (this.renderAccount = function (e, t) {
                         var i = TD.storage.accountController.getCookieAccount(),
                             s = (0, n.default)({}, e, {
-                                getProfileURL: "https://twitter.com/" + e.screenName,
+                                getProfileURL: "https://xitter.sackettalum.net/" + e.screenName,
                                 profileImageURL: e.isTwoginAccount
                                     ? (0, g.getAvatarUrlBySize)(e.profileImageURL, g.x128)
                                     : e.profileImageURL,
@@ -75454,7 +75436,7 @@ document.body.addEventListener("click", function (e) {
                         });
                     }),
                     (this.handleEditProfileClick = function () {
-                        TD.util.openURL("https://twitter.com/settings/profile");
+                        TD.util.openURL("https://xitter.sackettalum.net/settings/profile");
                     }),
                     (this.getAccountSettingsRow = function (e) {
                         return this.select("accountsScrollContainerSelector").find(
@@ -75727,7 +75709,7 @@ document.body.addEventListener("click", function (e) {
                 }),
                 (this.initialRender = function () {
                     var e = (0, u.getAccount)(this.attr.accountKey);
-                    e.getProfileURL = "https://twitter.com/" + e.screenName;
+                    e.getProfileURL = "https://xitter.sackettalum.net/" + e.screenName;
                     var t = p.render("contributors/contributor_manager", {
                         account: e,
                         withUserBio: !1,

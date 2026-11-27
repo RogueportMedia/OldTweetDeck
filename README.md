@@ -1,4 +1,50 @@
-﻿# OldTweetDeck
+﻿# OldTweetDeck for Xitter
+
+Returns old TweetDeck for [Sackett Alumni Xitter](https://xitter.sackettalum.net) and [xitter.space](https://xitter.space), powered by its `/api/v1` API.
+
+## Installation
+
+### Chromium (Chrome, Edge, Opera, Brave, etc.)
+
+1. Open `chrome://extensions`
+2. Enable **Developer mode**
+3. Click **Load unpacked** and select this repository folder
+4. Sign in at `https://xitter.sackettalum.net` or `https://xitter.space`, then open `/i/tweetdeck` on that instance
+
+### Firefox
+
+1. Package or load the extension (e.g., via `npm run build` to generate `build/OldTweetDeckFirefox.zip`)
+2. Open `about:debugging#/runtime/this-firefox` (or `about:addons` on Nightly / Developer Edition)
+3. Load the extension and visit `https://xitter.sackettalum.net/i/tweetdeck` or `https://xitter.space/i/tweetdeck`
+
+## Connecting to the Xitter API (OAuth 2 with PKCE)
+
+OldTweetDeck authenticates against each instance's `/api/v1` API using OAuth 2 with PKCE (S256):
+
+- `https://xitter.sackettalum.net/i/tweetdeck` — Client ID `2126429378685435904`
+- `https://xitter.space/i/tweetdeck` — Client ID `2126438964024836096`
+
+- On first visit to `/i/tweetdeck`, click **Sign in with Xitter** to authorize the `write` scope via `/oauth/authorize` and `/oauth/token`.
+- Access tokens are stored per instance and expire after 30 days; OldTweetDeck will prompt you to reauthorize when needed.
+- To reauthorize or sign out later, double-click the **Accounts** icon in the TweetDeck sidebar (or call `openXitterAuthModal()` in the console).
+
+## Supported Xitter API Features
+
+- Account verification & profile editing (`GET /me`, `PATCH /me`)
+- Home timeline (`GET /timeline`)
+- User profiles & user timelines (`GET /users/{screen_name}`, `GET /users/{screen_name}/posts`)
+- Followers & following (`GET /users/{screen_name}/followers`, `/following`)
+- Follow & unfollow (`POST`/`DELETE /users/{screen_name}/follow`)
+- Post detail, replies/conversations, likes list, and quote-post hydration (`GET /posts/{id}`, `/replies`, `/likes`)
+- Posting, replying, quoting, and deleting (`POST /posts`, `DELETE /posts/{id}`)
+- Liking, reposting, and bookmarking (`POST`/`DELETE /posts/{id}/like|repost|bookmark`)
+- Post search, user search, typeahead, and mentions/activity (`GET /search/posts`, `GET /search/users`)
+- Simple and chunked media uploads (`POST /media`, `POST /media/uploads`, `POST /media/{id}/segments/{n}`, `POST /media/{id}/finalize`, `GET /media/{id}`)
+
+Original README is preserved below.
+---
+
+# OldTweetDeck
 
 Returns old TweetDeck!  
 
@@ -83,8 +129,4 @@ You're getting rate limited. They'll comeback after some time.
 
 #### Likes tab aren't loading for me.
 
-This can not be fixed. Since Twitter made likes private, the API to retrieve likes is gone.
-
-
-
-
+This can not be fixed. Since Twitter made likes private, the API to retrieve likes is gone

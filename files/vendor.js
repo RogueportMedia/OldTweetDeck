@@ -4339,7 +4339,7 @@
 			BUTTON_GROUP: "button_group",
 			SWIPEABLE_MEDIA: "swipeable_media"
 		};
-		e.DEFAULT_TWITTER_URL = "https://twitter.com"
+		e.DEFAULT_TWITTER_URL = "https://xitter.sackettalum.net"
 	}, function(t, e, n) {
 		var r = n(286)("wks"),
 			i = n(173),
@@ -5050,7 +5050,7 @@
 					return function(n) {
 						return (0, a.default)("a", Object.assign({
 							children: n,
-							href: "https://twitter.com/i/events/" + t
+							href: "https://xitter.sackettalum.net/i/events/" + t
 						}, e))
 					}
 				},
@@ -5086,7 +5086,7 @@
 					return function(n) {
 						return (0, a.default)("a", Object.assign({
 							children: n,
-							href: "https://twitter.com/i/moments/" + t
+							href: "https://xitter.sackettalum.net/i/moments/" + t
 						}, e))
 					}
 				},
@@ -10054,7 +10054,7 @@
 			value: !0
 		}), e.default = function(t, e, n) {
 			var l, v;
-			if ((n = (0, r.default)(n || {})).hashtagClass = n.hashtagClass || p, n.hashtagUrlBase = n.hashtagUrlBase || "https://twitter.com/search?q=%23", n.cashtagClass = n.cashtagClass || h, n.cashtagUrlBase = n.cashtagUrlBase || "https://twitter.com/search?q=%24", n.listClass = n.listClass || f, n.usernameClass = n.usernameClass || d, n.usernameUrlBase = n.usernameUrlBase || "https://twitter.com/", n.listUrlBase = n.listUrlBase || "https://twitter.com/", n.htmlAttrs = (0, i.default)(n), n.invisibleTagAttrs = n.invisibleTagAttrs || "style='position:absolute;left:-9999px;'", n.urlEntities) {
+			if ((n = (0, r.default)(n || {})).hashtagClass = n.hashtagClass || p, n.hashtagUrlBase = n.hashtagUrlBase || "https://xitter.sackettalum.net/search?q=%23", n.cashtagClass = n.cashtagClass || h, n.cashtagUrlBase = n.cashtagUrlBase || "https://xitter.sackettalum.net/search?q=%24", n.listClass = n.listClass || f, n.usernameClass = n.usernameClass || d, n.usernameUrlBase = n.usernameUrlBase || "https://xitter.sackettalum.net/", n.listUrlBase = n.listUrlBase || "https://xitter.sackettalum.net/", n.htmlAttrs = (0, i.default)(n), n.invisibleTagAttrs = n.invisibleTagAttrs || "style='position:absolute;left:-9999px;'", n.urlEntities) {
 				for (l = {}, _ = 0, v = n.urlEntities.length; _ < v; _++) l[n.urlEntities[_].url] = n.urlEntities[_];
 				n.urlEntities = l
 			}
@@ -51294,7 +51294,7 @@
 			f = 1,
 			d = 45e3,
 			p = 2e3,
-			h = "https://upload.twitter.com/i/media/upload.json",
+			h = "https://xitter.sackettalum.net/i/media/upload.json",
 			v = {
 				FILE_TOO_LARGE: 2,
 				INTERNAL_ERROR: 131,
@@ -65747,7 +65747,7 @@
 						j = (0, o.default)(t, ["badgeContext", "color", "wrapperStyle", "isProtected", "isVerified", "name", "nameSize", "onAvatarClick", "onLinkClick", "onScreenNameClick", "profileImageUrl", "promotedContent", "screenName", "screenNameStyle", "style", "translatorType", "weight", "withLink", "withFollowsYou", "withNameWrap", "withScreenName", "withStackedLayout", "withHoverCard"]),
 						F = I && O ? {
 							link: {
-								pathname: "https://twitter.com/" + (O || ""),
+								pathname: "https://xitter.sackettalum.net/" + (O || ""),
 								state: S ? {
 									promotedTweetState: S
 								} : void 0
@@ -77332,8 +77332,8 @@
 	}, function(t, e, n) {
 		var r, i;
 		r = this, i = function() {
-			var t = "https://twitter.com",
-				e = /^https?:\/\/([a-zA-Z0-9]+\.)*twitter.com(:\d+)?$/,
+			var t = "https://xitter.sackettalum.net",
+				e = /^https?:\/\/([a-zA-Z0-9]+\.)*(?:xitter\.sackettalum\.net|xitter\.space)(:\d+)?$/,
 				n = {
 					suppressScribing: !1,
 					squareCorners: !1,
