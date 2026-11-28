@@ -1,7 +1,7 @@
 {
     "name": "OldTweetDeck for Xitter",
     "description": "Returns old TweetDeck for Sackett Alumni Xitter and Xitter (xitter.space)!",
-    "version": "5.0.0",
+    "version": "5.0.1",
     "manifest_version": 3,
     "homepage_url": "https://xitter.sackettalum.net",
     "permissions": [
