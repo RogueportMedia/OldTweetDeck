@@ -419,6 +419,37 @@ async function ensureXitterOAuthToken() {
     return "";
 }
 
+async function fetchXitterPostLimits(token) {
+    try {
+        const headers = { Accept: "application/json" };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const response = await fetch(`${XITTER_API_BASE}/posts/limits`, {
+            method: "GET",
+            headers,
+            credentials: "omit",
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (response.ok && payload.data) {
+            window.__XITTER_POST_LIMITS__ = payload.data;
+            try {
+                localStorage.setItem("xitterPostLimits", JSON.stringify(payload.data));
+            } catch (e) {}
+            return payload.data;
+        }
+    } catch (error) {
+        console.warn("Could not fetch Xitter post limits:", error);
+    }
+    try {
+        const cached = localStorage.getItem("xitterPostLimits");
+        if (cached) {
+            const parsed = JSON.parse(cached);
+            window.__XITTER_POST_LIMITS__ = parsed;
+            return parsed;
+        }
+    } catch (e) {}
+    return null;
+}
+
 async function fetchStartupText(url, minLength = 1) {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Unable to load ${url} (HTTP ${response.status})`);
@@ -471,6 +502,8 @@ async function main() {
     // Ensure a valid OAuth 2 access token is authorized before TweetDeck boots.
     const token = await ensureXitterOAuthToken();
     if (!token) return;
+
+    await fetchXitterPostLimits(token);
 
     let interception_js_script = document.createElement("script");
     interception_js_script.textContent = interception_js;

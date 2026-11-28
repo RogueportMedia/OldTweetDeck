@@ -79,12 +79,125 @@ let verifiedUser = null;
 if (localStorage.OTDverifiedUser) {
     try {
         verifiedUser = JSON.parse(localStorage.OTDverifiedUser);
-        if (verifiedUser) cacheUser(verifiedUser);
+        if (verifiedUser) {
+            cacheUser(verifiedUser);
+            window.__XITTER_CURRENT_USER__ = verifiedUser;
+        }
     } catch (e) {
         console.warn("Error parsing OTDverifiedUser.", e);
         verifiedUser = null;
     }
 }
+
+function getPositiveNumber(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function getActivePostLimitsData() {
+    if (window.__XITTER_POST_LIMITS__ && typeof window.__XITTER_POST_LIMITS__ === "object") {
+        return window.__XITTER_POST_LIMITS__;
+    }
+    try {
+        const raw = localStorage.getItem("xitterPostLimits");
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object") {
+                window.__XITTER_POST_LIMITS__ = parsed;
+                return parsed;
+            }
+        }
+    } catch (e) {}
+    return null;
+}
+
+function resolvePostCharacterLimit(user, limitsData) {
+    const limits = limitsData?.limits && typeof limitsData.limits === "object" ? limitsData.limits : {};
+    const shortLimit = getPositiveNumber(limits.none) || getPositiveNumber(limitsData?.short_post) || 280;
+
+    const findFallbackVerifiedLimit = () => {
+        for (const key of ["blue", "business", "government", "government_individual"]) {
+            const v = getPositiveNumber(limits[key]);
+            if (v) return v;
+        }
+        for (const [key, val] of Object.entries(limits)) {
+            if (key.toLowerCase() === "none") continue;
+            const v = getPositiveNumber(val);
+            if (v) return v;
+        }
+        return shortLimit;
+    };
+
+    const rawType = typeof user?.verified_type === "string" ? user.verified_type.trim() : "";
+    if (rawType && rawType.toLowerCase() !== "none") {
+        const exact = getPositiveNumber(limits[rawType]);
+        if (exact) return exact;
+        const lower = rawType.toLowerCase();
+        for (const [key, val] of Object.entries(limits)) {
+            if (key.toLowerCase() === lower) {
+                const matched = getPositiveNumber(val);
+                if (matched) return matched;
+            }
+        }
+        return findFallbackVerifiedLimit();
+    }
+
+    if (user?.verified === true) {
+        return findFallbackVerifiedLimit();
+    }
+
+    return shortLimit;
+}
+
+function getCurrentPostCharacterLimit() {
+    const user = verifiedUser || window.__XITTER_CURRENT_USER__ || window.__XITTER_INITIAL_ME__ || null;
+    const limitsData = getActivePostLimitsData();
+    return resolvePostCharacterLimit(user, limitsData);
+}
+
+function getPostLimitTwitterTextConfig(baseConfig) {
+    const base = baseConfig || {
+        version: 3,
+        maxWeightedTweetLength: 280,
+        scale: 100,
+        defaultWeight: 200,
+        emojiParsingEnabled: true,
+        transformedURLLength: 23,
+        ranges: [],
+    };
+    const limitsData = getActivePostLimitsData();
+    const maxLen = getCurrentPostCharacterLimit();
+    const weights = limitsData?.weights || {};
+    const scale = getPositiveNumber(base.scale) || 100;
+    const linkLen = getPositiveNumber(weights.link) || base.transformedURLLength;
+    const wideWeight = getPositiveNumber(weights.wide);
+    const defaultCharWeight = getPositiveNumber(weights.default);
+
+    const nextDefaultWeight = wideWeight ? wideWeight * scale : base.defaultWeight;
+    const nextRanges = defaultCharWeight && Array.isArray(base.ranges) && defaultCharWeight * scale !== 100
+        ? base.ranges.map(r => ({ ...r, weight: defaultCharWeight * scale }))
+        : base.ranges;
+
+    if (
+        maxLen === base.maxWeightedTweetLength &&
+        linkLen === base.transformedURLLength &&
+        nextDefaultWeight === base.defaultWeight &&
+        nextRanges === base.ranges
+    ) {
+        return base;
+    }
+
+    return {
+        ...base,
+        maxWeightedTweetLength: maxLen,
+        transformedURLLength: linkLen,
+        defaultWeight: nextDefaultWeight,
+        ranges: nextRanges,
+    };
+}
+
+window.__XITTER_GET_CHAR_LIMIT__ = getCurrentPostCharacterLimit;
+window.__XITTER_GET_POST_LIMIT_CONFIG__ = getPostLimitTwitterTextConfig;
 
 let feeds = {};
 if (localStorage.OTDfeeds) {
@@ -900,6 +1013,7 @@ const apiRoutes = [
                 window.__XITTER_INITIAL_ME__ = null;
                 const legacy = xitterUserToLegacy(rawMe);
                 verifiedUser = legacy;
+                window.__XITTER_CURRENT_USER__ = legacy;
                 localStorage.OTDverifiedUser = JSON.stringify(legacy);
                 if (settings && settings.default_account === "twitter:0") {
                     settings.account_whitelist = [`twitter:${legacy.id_str}`];
@@ -912,6 +1026,7 @@ const apiRoutes = [
             if (!res.ok || !res.json?.data) return xitterErrorToTwitter(res);
             const legacy = xitterUserToLegacy(res.json.data);
             verifiedUser = legacy;
+            window.__XITTER_CURRENT_USER__ = legacy;
             localStorage.OTDverifiedUser = JSON.stringify(legacy);
             if (settings && settings.default_account === "twitter:0") {
                 settings.account_whitelist = [`twitter:${legacy.id_str}`];
@@ -1967,17 +2082,20 @@ const apiRoutes = [
     {
         method: "GET",
         path: "/1.1/help/configuration.json",
-        handle: async () => ({
-            status: 200,
-            body: {
-                characters_reserved_per_media: 24,
-                dm_text_character_limit: 10000,
-                max_media_per_upload: 4,
-                photo_size_limit: 16777216,
-                short_url_length: 23,
-                short_url_length_https: 23,
-            },
-        }),
+        handle: async () => {
+            const linkLen = getPositiveNumber(getActivePostLimitsData()?.weights?.link) || 23;
+            return {
+                status: 200,
+                body: {
+                    characters_reserved_per_media: 24,
+                    dm_text_character_limit: 10000,
+                    max_media_per_upload: 4,
+                    photo_size_limit: 16777216,
+                    short_url_length: linkLen,
+                    short_url_length_https: linkLen,
+                },
+            };
+        },
     },
 
     // Graceful empty/stub responses for Twitter 1.1 features not exposed in Xitter /api/v1

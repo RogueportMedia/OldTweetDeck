@@ -8207,7 +8207,10 @@ document.body.addEventListener("click", function (e) {
             (e.exports = {
                 remainingPercentageThreshold: 7.2,
                 getConfiguration: function () {
-                    return c;
+                    return typeof window !== "undefined" &&
+                        typeof window.__XITTER_GET_POST_LIMIT_CONFIG__ === "function"
+                        ? window.__XITTER_GET_POST_LIMIT_CONFIG__(c)
+                        : c;
                 },
                 getLanguageWeight: function () {
                     var e = (0, r.default)(navigator, "language", "");
