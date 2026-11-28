@@ -62,6 +62,20 @@
             "all_frames": true,
             "run_at": "document_start",
             "world": "MAIN"
+        },
+        {
+            "matches": [
+                "https://xitter.sackettalum.net/*",
+                "https://xitter.space/*"
+            ],
+            "exclude_matches": [
+                "https://xitter.sackettalum.net/i/tweetdeck",
+                "https://xitter.sackettalum.net/i/tweetdeck?*",
+                "https://xitter.space/i/tweetdeck",
+                "https://xitter.space/i/tweetdeck?*"
+            ],
+            "js": ["src/xitter-nav.js"],
+            "run_at": "document_idle"
         }
     ]
 }
