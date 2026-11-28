@@ -2,6 +2,8 @@
 
 Returns old TweetDeck for [Sackett Alumni Xitter](https://xitter.sackettalum.net) and [xitter.space](https://xitter.space), powered by its `/api/v1` API.
 
+Requires [this commit](https://github.com/RogueportMedia/xitter/commit/32f2b9f4e92e5821d099772253083efc3fda0188) from our tree to run.
+
 ## Installation
 
 ### Chromium (Chrome, Edge, Opera, Brave, etc.)
