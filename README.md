@@ -40,7 +40,8 @@ OldTweetDeck authenticates against each instance's `/api/v1` API using OAuth 2 w
 - Post detail, replies/conversations, likes list, and quote-post hydration (`GET /posts/{id}`, `/replies`, `/likes`)
 - Posting, replying, quoting, and deleting (`POST /posts`, `DELETE /posts/{id}`)
 - Liking, reposting, and bookmarking (`POST`/`DELETE /posts/{id}/like|repost|bookmark`)
-- Post search, user search, typeahead, and mentions/activity (`GET /search/posts`, `GET /search/users`)
+- Notifications & mentions columns, unread counts, and mark-all-read (`GET /notifications`, `GET /notifications/unread`, `POST /notifications/read`)
+- Post search, user search, and typeahead (`GET /search/posts`, `GET /search/users`)
 - Simple and chunked media uploads (`POST /media`, `POST /media/uploads`, `POST /media/{id}/segments/{n}`, `POST /media/{id}/finalize`, `GET /media/{id}`)
 
 Original README is preserved below.

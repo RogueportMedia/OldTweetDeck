@@ -29662,6 +29662,16 @@ document.body.addEventListener("click", function (e) {
                 return this.getSearchFilter().action.hasFilterError(y.default.getColumnType(this));
             }),
             (TD.vo.Column.prototype.markAllMessagesAsRead = function () {
+                var e = y.default.getColumnType(this);
+                if (
+                    (e === y.default.columnMetaTypes.INTERACTIONS ||
+                        e === y.default.columnMetaTypes.MENTIONS) &&
+                    typeof window !== "undefined" &&
+                    typeof window.__XITTER_MARK_NOTIFICATIONS_READ__ === "function"
+                ) {
+                    window.__XITTER_MARK_NOTIFICATIONS_READ__(this.model.getKey(), e);
+                    return;
+                }
                 y.default.isMessageColumn(this) &&
                     this.getFeeds().forEach(function (e) {
                         var t = e.getAccountKey();
@@ -29679,6 +29689,15 @@ document.body.addEventListener("click", function (e) {
                 );
             }),
             (TD.vo.Column.prototype.unreadMessageCount = function () {
+                var t = y.default.getColumnType(this);
+                if (
+                    (t === y.default.columnMetaTypes.INTERACTIONS ||
+                        t === y.default.columnMetaTypes.MENTIONS) &&
+                    typeof window !== "undefined" &&
+                    typeof window.__XITTER_GET_NOTIFICATIONS_UNREAD__ === "function"
+                ) {
+                    return window.__XITTER_GET_NOTIFICATIONS_UNREAD__(t);
+                }
                 var e = 0;
                 return (
                     y.default.isMessageColumn(this) &&
@@ -41399,7 +41418,10 @@ document.body.addEventListener("click", function (e) {
                     case TD.services.TwitterAction.LIST_DESTROYED:
                         return TD.services.TwitterActionListCreated;
                     default:
-                        return null;
+                        return typeof window !== "undefined" &&
+                            typeof window.__XITTER_GET_ACTION_CONSTRUCTOR__ === "function"
+                            ? window.__XITTER_GET_ACTION_CONSTRUCTOR__(e)
+                            : null;
                 }
             }),
             (TD.services.TwitterAction.prototype = new TD.services.ChirpBase()),
@@ -56674,6 +56696,17 @@ document.body.addEventListener("click", function (e) {
                                   })(e)
                                 : (function (e) {
                                       var t = p.default.isMessageColumn(e),
+                                          r = p.default.getColumnType(e),
+                                          a =
+                                              r === p.default.columnMetaTypes.INTERACTIONS ||
+                                              r === p.default.columnMetaTypes.MENTIONS,
+                                          s =
+                                              a &&
+                                              typeof window !== "undefined" &&
+                                              typeof window.__XITTER_GET_NOTIFICATIONS_UNREAD__ ===
+                                                  "function"
+                                                  ? window.__XITTER_GET_NOTIFICATIONS_UNREAD__(r)
+                                                  : "0",
                                           i = null;
                                       e.hasActiveSearchFilters() &&
                                           (i = {
@@ -56694,8 +56727,9 @@ document.body.addEventListener("click", function (e) {
                                           columnfilter: i,
                                           filterError: e.hasFilterError(),
                                           withEditableTitle: n,
-                                          withMarkAllRead: t,
+                                          withMarkAllRead: t || a,
                                           withDMComposeButton: t,
+                                          unreadCount: "0" === s ? null : s,
                                           isTouchColumnOptions: p.default.isTouchColumnOptions(),
                                           isSearch: p.default.isSearchColumn(e),
                                       };
@@ -64066,13 +64100,17 @@ document.body.addEventListener("click", function (e) {
                             u = t instanceof D.services.TwitterConversation,
                             d = c.default.getColumnHeaderTitleHTML(e),
                             h = S.getColumnElementByKey(a),
-                            m = c.default.isMessageColumn(e);
+                            m = c.default.isMessageColumn(e),
+                            isNotifCol =
+                                c.default.getColumnType(e) ===
+                                    c.default.columnMetaTypes.INTERACTIONS ||
+                                c.default.getColumnType(e) === c.default.columnMetaTypes.MENTIONS;
                         (n =
                             e.temporary &&
                             c.default.getColumnType(e) === c.default.columnMetaTypes.SEARCH
                                 ? (0, o.default)("results")
                                 : c.default.getColumnTitleHTML(e)),
-                            m && (s = e.unreadMessageCount()),
+                            (m || isNotifCol) && (s = e.unreadMessageCount()),
                             (i = D.ui.template.render("column/column_header", {
                                 columntitle: d,
                                 columniconclass: r,
@@ -64080,7 +64118,7 @@ document.body.addEventListener("click", function (e) {
                                 isSearch: c.default.isSearchColumn(e),
                                 withEditableTitle: l,
                                 withImageAttribution: !0,
-                                withMarkAllRead: m && !e.temporary,
+                                withMarkAllRead: (m || isNotifCol) && !e.temporary,
                                 withDMComposeButton: m && !e.temporary,
                                 unreadCount: "0" === s ? null : s,
                             })),

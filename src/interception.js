@@ -1002,6 +1002,539 @@ function toLegacyMediaProcessing(d) {
     return out;
 }
 
+const notifTimestampByPos = new Map();
+const mentionTimestampByTweetId = new Map();
+const notificationState = {
+    unreadCount: 0,
+    mentionsUnreadCount: 0,
+    lastSeenAt: null,
+    newestCreatedAt: null,
+    newestMentionCreatedAt: null,
+    inFlightUnread: { all: null, mentions: null },
+};
+
+function rememberBounded(map, key, value, maxSize = 500) {
+    if (!key || value === undefined || value === null) return;
+    const strKey = String(key);
+    if (map.has(strKey)) map.delete(strKey);
+    map.set(strKey, value);
+    if (map.size > maxSize) {
+        map.delete(map.keys().next().value);
+    }
+}
+
+function escapeNotificationHtml(str) {
+    return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+function getCurrentLegacyUser() {
+    if (verifiedUser && verifiedUser.id_str) return verifiedUser;
+    if (window.__XITTER_INITIAL_ME__) {
+        const legacy = xitterUserToLegacy(window.__XITTER_INITIAL_ME__);
+        if (legacy) return legacy;
+    }
+    const idStr = String(getCurrentUserId() || "0");
+    const screenName = getCurrentScreenName() || "";
+    const cached = (idStr && userCacheById.get(idStr)) || (screenName && userCacheByName.get(screenName.toLowerCase()));
+    if (cached) return cached;
+    return {
+        id: Number(idStr) || 0,
+        id_str: idStr,
+        name: screenName || "You",
+        screen_name: screenName,
+        profile_image_url: DEFAULT_AVATAR_URL,
+        profile_image_url_https: DEFAULT_AVATAR_URL,
+    };
+}
+
+function isNewerIsoTimestamp(candidate, current) {
+    if (!candidate || typeof candidate !== "string") return false;
+    const candidateMs = Date.parse(candidate);
+    if (!Number.isFinite(candidateMs)) return false;
+    if (!current) return true;
+    const currentMs = Date.parse(current);
+    return !Number.isFinite(currentMs) || candidateMs > currentMs;
+}
+
+function updateNewestNotificationTimestamp(field, iso) {
+    if (isNewerIsoTimestamp(iso, notificationState[field])) {
+        notificationState[field] = iso;
+    }
+}
+
+function formatNotificationUnreadBadge(count) {
+    const n = Number(count) || 0;
+    if (n <= 0) return "0";
+    return String(n);
+}
+
+function broadcastNotificationUnreadCounts() {
+    const jq = window.jQuery || window.$;
+    if (typeof jq !== "function") return;
+    const allCount = formatNotificationUnreadBadge(notificationState.unreadCount);
+    const mentionsCount = formatNotificationUnreadBadge(notificationState.mentionsUnreadCount);
+    document.querySelectorAll(".js-column.column-type-interactions[data-column]").forEach(el => {
+        const key = el.getAttribute("data-column");
+        if (key) {
+            jq(document).trigger("uiMessageUnreadCount", { columnKey: key, count: allCount });
+        }
+    });
+    document.querySelectorAll(".js-column.column-type-mention[data-column]").forEach(el => {
+        const key = el.getAttribute("data-column");
+        if (key) {
+            jq(document).trigger("uiMessageUnreadCount", { columnKey: key, count: mentionsCount });
+        }
+    });
+}
+
+async function refreshNotificationUnreadCount(type = "all", signal = undefined) {
+    const kind = type === "mentions" ? "mentions" : "all";
+    if (notificationState.inFlightUnread[kind]) {
+        return notificationState.inFlightUnread[kind];
+    }
+    const query = kind === "mentions" ? "?type=mentions" : "";
+    const promise = (async () => {
+        try {
+            const res = await xitterApiFetch(`/notifications/unread${query}`, { signal });
+            if (!res.ok || !res.json?.data) return;
+            const d = res.json.data;
+            const count = Number(d.unread_count);
+            if (Number.isFinite(count) && count >= 0) {
+                if (kind === "mentions") {
+                    notificationState.mentionsUnreadCount = count;
+                } else {
+                    notificationState.unreadCount = count;
+                }
+            }
+            if (d.last_seen_at) {
+                notificationState.lastSeenAt = d.last_seen_at;
+            }
+            broadcastNotificationUnreadCounts();
+        } catch (e) {}
+    })().finally(() => {
+        notificationState.inFlightUnread[kind] = null;
+    });
+    notificationState.inFlightUnread[kind] = promise;
+    return promise;
+}
+
+async function markNotificationsRead(_columnKey, colType) {
+    try {
+        const upTo = colType === "col_mentions"
+            ? (notificationState.newestMentionCreatedAt || notificationState.newestCreatedAt)
+            : notificationState.newestCreatedAt;
+        const init = { method: "POST" };
+        if (upTo) {
+            init.headers = { "Content-Type": "application/json" };
+            init.body = JSON.stringify({ up_to: upTo });
+        }
+        const res = await xitterApiFetch("/notifications/read", init);
+        if (!res.ok) return;
+        const d = res.json?.data || {};
+        const remaining = Number(d.unread_count);
+        notificationState.unreadCount = Number.isFinite(remaining) && remaining >= 0 ? remaining : 0;
+        if (d.last_seen_at) {
+            notificationState.lastSeenAt = d.last_seen_at;
+        }
+        if (notificationState.unreadCount === 0) {
+            notificationState.mentionsUnreadCount = 0;
+            broadcastNotificationUnreadCounts();
+        } else {
+            broadcastNotificationUnreadCounts();
+            refreshNotificationUnreadCount("mentions").catch(() => {});
+        }
+    } catch (e) {
+        console.warn("[Xitter OTD] Failed to mark notifications as read:", e);
+    }
+}
+
+function getNotificationsUnreadForColumn(colType) {
+    if (colType === "col_mentions") {
+        return formatNotificationUnreadBadge(notificationState.mentionsUnreadCount);
+    }
+    return formatNotificationUnreadBadge(notificationState.unreadCount);
+}
+
+let cachedXitterNotificationActionCtor = null;
+function getXitterActionConstructor(actionName) {
+    if (actionName !== "xitter_notification") return null;
+    if (cachedXitterNotificationActionCtor) return cachedXitterNotificationActionCtor;
+    if (!window.TD?.services?.TwitterAction || !window.TD?.services?.TwitterActionOnTweet) {
+        return null;
+    }
+
+    const TwitterAction = window.TD.services.TwitterAction;
+    const TwitterActionOnTweet = window.TD.services.TwitterActionOnTweet;
+
+    function TwitterActionXitterNotification(account) {
+        this.account = account;
+    }
+    TwitterActionXitterNotification.prototype = new TwitterAction();
+    TwitterActionXitterNotification.prototype.action = "xitter_notification";
+    TwitterActionXitterNotification.prototype.iconClass = "icon-notifications color-twitter-blue";
+    TwitterActionXitterNotification.prototype.sourceUser = null;
+    TwitterActionXitterNotification.prototype.targetTweet = null;
+    TwitterActionXitterNotification.prototype.xitterId = "";
+    TwitterActionXitterNotification.prototype.xitterType = "staff";
+    TwitterActionXitterNotification.prototype.xitterText = "";
+    TwitterActionXitterNotification.prototype.xitterUrl = "";
+
+    TwitterActionXitterNotification.prototype.fromRESTData = function (e, source, target) {
+        this.xitterId = String(e.xitter_id || e.max_position || "");
+        this.xitterType = e.xitter_type || "staff";
+        this.xitterText = typeof e.xitter_text === "string" ? e.xitter_text : "";
+        this.xitterUrl = typeof e.xitter_url === "string" ? e.xitter_url : "";
+        this.targetTweet = target
+            ? new window.TD.services.TwitterStatus(this.account).fromJSONObject(target)
+            : null;
+        this.sourceUser = source
+            ? new window.TD.services.TwitterUser(this.account).fromJSONObject(source)
+            : (this.targetTweet ? this.targetTweet.user : null);
+        if (this.xitterType === "bell") {
+            this.iconClass = "icon-notifications color-twitter-blue";
+        } else if (this.xitterType === "money") {
+            this.iconClass = "icon-flash color-twitter-blue";
+        } else {
+            this.iconClass = "icon-info color-twitter-darker-gray";
+        }
+    };
+
+    TwitterActionXitterNotification.prototype.generateInternalID = function () {
+        const fallback = this.targetTweet ? this.targetTweet.id : (this.created ? this.created.getTime() : "0");
+        this.id = [this.action, this.xitterType, this.xitterId || fallback].join("_");
+    };
+
+    TwitterActionXitterNotification.prototype.generateText = function () {
+        const safeUrl = /^https?:\/\//i.test(this.xitterUrl) ? this.xitterUrl : "";
+        if (this.xitterType === "bell" && this.sourceUser) {
+            const label = this.xitterText || `${this.sourceUser.name} posted`;
+            this.text = label;
+            const userLink = window.TD.ui.template.render("text/user_link_fullname", {
+                name: this.sourceUser.name,
+                profileUrl: this.sourceUser.getProfileURL(),
+                withBold: true,
+            });
+            if (!this.xitterText) {
+                this.htmlText = `${userLink} posted`;
+            } else {
+                const escaped = escapeNotificationHtml(label);
+                this.htmlText = safeUrl
+                    ? `<a href="${escapeNotificationHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escaped}</a>`
+                    : escaped;
+            }
+            return;
+        }
+        const label = this.xitterText || (this.sourceUser ? `${this.sourceUser.name}` : "Notification");
+        this.text = label;
+        const escaped = escapeNotificationHtml(label);
+        this.htmlText = safeUrl
+            ? `<a href="${escapeNotificationHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escaped}</a>`
+            : escaped;
+    };
+
+    TwitterActionXitterNotification.prototype.isAboutYou = function () {
+        return true;
+    };
+    TwitterActionXitterNotification.prototype.isOwnChirp = function () {
+        return this.sourceUser ? this.sourceUser.id == this.account.getUserID() : false;
+    };
+    TwitterActionXitterNotification.prototype.getRelatedTweet = function () {
+        return this.targetTweet;
+    };
+    TwitterActionXitterNotification.prototype.getCreator = function () {
+        return this.sourceUser || { screenName: "", isVerified: false };
+    };
+    TwitterActionXitterNotification.prototype.getSenders = function () {
+        return this.sourceUser ? [this.sourceUser.screenName] : [];
+    };
+    TwitterActionXitterNotification.prototype.isFromVerifiedUser = function () {
+        return Boolean(this.sourceUser && this.sourceUser.isVerified);
+    };
+    TwitterActionXitterNotification.prototype.getTargetUsers = function () {
+        return this.targetTweet ? [this.targetTweet.user] : [];
+    };
+    TwitterActionXitterNotification.prototype.getChirpURL = function () {
+        if (this.xitterUrl) return this.xitterUrl;
+        if (this.targetTweet) return this.targetTweet.getChirpURL();
+        return TwitterAction.prototype.getChirpURL.call(this);
+    };
+    TwitterActionXitterNotification.prototype.getMedia = function () {
+        return this.targetTweet ? this.targetTweet.getMedia() : [];
+    };
+    TwitterActionXitterNotification.prototype.passFilters = function (e) {
+        if (this.targetTweet) {
+            return TwitterActionOnTweet.prototype.passFilters.call(this, e);
+        }
+        return window.TD.controller.filterManager.pass(this, e);
+    };
+    TwitterActionXitterNotification.prototype.getNotificationData = function () {
+        const jq = window.jQuery || window.$;
+        const bodyText = this.targetTweet
+            ? (typeof jq === "function" ? jq("<div>" + this.targetTweet.htmlText + "</div>").text() : this.targetTweet.text)
+            : "";
+        return {
+            title: this.text,
+            img: this.sourceUser ? this.sourceUser.profileImageURL : null,
+            text: bodyText,
+        };
+    };
+    TwitterActionXitterNotification.prototype.render = function (e, t) {
+        if (this.targetTweet) {
+            return TwitterActionOnTweet.prototype.render.call(this, e, t);
+        }
+        const html = window.TD.ui.template.render("status/list_activity", {
+            chirp: this,
+            sourceAvatar: this.sourceUser ? this.sourceUser.miniProfileImageURL() : null,
+        });
+        const timestampHtml = window.TD.ui.template.render("status/tweet_activity_timestamp", this);
+        return html
+            .replace(
+                "icon-list-filled txt-size--16 color-twitter-darker-gray",
+                `${this.iconClass} txt-size--16`
+            )
+            .replace(
+                /<\/div>\s*<\/div>\s*<\/div>\s*<\/article>\s*$/,
+                `</div> ${timestampHtml} </div> </div> </article>`
+            );
+    };
+
+    cachedXitterNotificationActionCtor = TwitterActionXitterNotification;
+    return cachedXitterNotificationActionCtor;
+}
+
+window.__XITTER_GET_ACTION_CONSTRUCTOR__ = getXitterActionConstructor;
+window.__XITTER_GET_NOTIFICATIONS_UNREAD__ = getNotificationsUnreadForColumn;
+window.__XITTER_MARK_NOTIFICATIONS_READ__ = markNotificationsRead;
+
+function xitterNotificationsToActivities(items, quotedMap, { followingOnly = false } = {}) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const currentUser = getCurrentLegacyUser();
+    const currentUserId = String(currentUser?.id_str || getCurrentUserId() || "");
+    const activities = [];
+    let prevPos = Infinity;
+
+    const allocPos = baseTs => {
+        const safeBase = Number.isFinite(baseTs) && baseTs > 0 ? Math.floor(baseTs) : Date.now();
+        const pos = safeBase < prevPos ? safeBase : prevPos - 1;
+        prevPos = pos;
+        return String(pos);
+    };
+
+    const isFollowedAccount = acc => Boolean(acc?.viewer?.following);
+
+    for (const n of items) {
+        if (!n || typeof n !== "object") continue;
+        const type = String(n.type || "").toLowerCase();
+        const baseTs = n.created_at ? Date.parse(n.created_at) : Date.now();
+        const createdAt = formatTwitterStyle(Number.isFinite(baseTs) ? new Date(baseTs) : new Date());
+        const rawActors = Array.isArray(n.actors) ? n.actors.filter(Boolean) : [];
+        const rawPost = n.post || null;
+        const legacyTweet = rawPost ? xitterPostToLegacy(rawPost, quotedMap, { unwrapRepost: true }) : null;
+
+        const pushCustomNotification = (actorRaw = rawActors[0] || null, tweet = legacyTweet) => {
+            if (followingOnly && !isFollowedAccount(actorRaw || rawPost?.author)) return;
+            const actorLegacy = actorRaw ? xitterUserToLegacy(actorRaw) : (tweet ? tweet.user : null);
+            const pos = allocPos(baseTs);
+            if (n.created_at) rememberBounded(notifTimestampByPos, pos, n.created_at);
+            activities.push({
+                action: "xitter_notification",
+                max_position: pos,
+                min_position: pos,
+                created_at: createdAt,
+                sources: [actorLegacy],
+                sources_size: 1,
+                targets: tweet ? [tweet] : [],
+                targets_size: tweet ? 1 : 0,
+                target_objects: [],
+                target_objects_size: 0,
+                xitter_id: String(n.id ?? pos),
+                xitter_type: type || "staff",
+                xitter_text: typeof n.text === "string" ? n.text : "",
+                xitter_url: n.url ? toAbsoluteUrl(n.url) : "",
+                xitter_unread: Boolean(n.unread),
+            });
+        };
+
+        if (type === "like" || type === "repost") {
+            if (!legacyTweet) {
+                if (n.text) pushCustomNotification();
+                continue;
+            }
+            const actors = followingOnly ? rawActors.filter(isFollowedAccount) : rawActors;
+            if (actors.length === 0) continue;
+            const isOwnPost = !currentUserId || String(legacyTweet.user?.id_str || "") === currentUserId;
+
+            for (const rawActor of actors) {
+                const actor = xitterUserToLegacy(rawActor);
+                if (!actor) continue;
+                const pos = allocPos(baseTs);
+                if (n.created_at) rememberBounded(notifTimestampByPos, pos, n.created_at);
+
+                if (type === "like") {
+                    if (isOwnPost) {
+                        activities.push({
+                            action: "favorite",
+                            max_position: pos,
+                            min_position: pos,
+                            created_at: createdAt,
+                            sources: [actor],
+                            sources_size: 1,
+                            targets: [legacyTweet],
+                            targets_size: 1,
+                            target_objects: [legacyTweet],
+                            target_objects_size: 1,
+                        });
+                    } else {
+                        activities.push({
+                            action: "favorited_mention",
+                            max_position: pos,
+                            min_position: pos,
+                            created_at: createdAt,
+                            sources: [actor],
+                            sources_size: 1,
+                            targets: [legacyTweet],
+                            targets_size: 1,
+                            target_objects: [currentUser],
+                            target_objects_size: 1,
+                        });
+                    }
+                } else {
+                    if (isOwnPost) {
+                        // TweetDeck's processRESTAction checks `r[0].user.id != account.getUserID()`.
+                        // Keep `id` as exact `id_str` so 64-bit snowflake user IDs match without precision loss.
+                        const targetObj = {
+                            ...legacyTweet,
+                            user: {
+                                ...legacyTweet.user,
+                                id: legacyTweet.user.id_str,
+                            },
+                        };
+                        const retweetWrapper = {
+                            ...legacyTweet,
+                            id_str: makeRepostId(legacyTweet.id_str, n.created_at),
+                            user: actor,
+                            user_id: actor.id,
+                            user_id_str: actor.id_str,
+                            retweeted_status: legacyTweet,
+                        };
+                        activities.push({
+                            action: "retweet",
+                            max_position: pos,
+                            min_position: pos,
+                            created_at: createdAt,
+                            sources: [actor],
+                            sources_size: 1,
+                            targets: [retweetWrapper],
+                            targets_size: 1,
+                            target_objects: [targetObj],
+                            target_objects_size: 1,
+                        });
+                    } else {
+                        activities.push({
+                            action: "retweeted_mention",
+                            max_position: pos,
+                            min_position: pos,
+                            created_at: createdAt,
+                            sources: [actor],
+                            sources_size: 1,
+                            targets: [legacyTweet],
+                            targets_size: 1,
+                            target_objects: [currentUser],
+                            target_objects_size: 1,
+                        });
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (type === "follow") {
+            const actors = followingOnly ? rawActors.filter(isFollowedAccount) : rawActors;
+            for (const rawActor of actors) {
+                const actor = xitterUserToLegacy(rawActor);
+                if (!actor) continue;
+                const pos = allocPos(baseTs);
+                if (n.created_at) rememberBounded(notifTimestampByPos, pos, n.created_at);
+                activities.push({
+                    action: "follow",
+                    max_position: pos,
+                    min_position: pos,
+                    created_at: createdAt,
+                    sources: [actor],
+                    sources_size: 1,
+                    targets: [currentUser],
+                    targets_size: 1,
+                    target_objects: [],
+                    target_objects_size: 0,
+                });
+            }
+            continue;
+        }
+
+        if (type === "reply" || type === "mention") {
+            if (!legacyTweet) {
+                if (n.text) pushCustomNotification();
+                continue;
+            }
+            const actorRaw = rawActors[0] || rawPost?.author || null;
+            if (followingOnly && !isFollowedAccount(actorRaw)) continue;
+            const actor = actorRaw ? xitterUserToLegacy(actorRaw) : legacyTweet.user;
+            const pos = allocPos(baseTs);
+            if (n.created_at) rememberBounded(notifTimestampByPos, pos, n.created_at);
+            activities.push({
+                action: type,
+                max_position: pos,
+                min_position: pos,
+                created_at: createdAt,
+                sources: [actor],
+                sources_size: 1,
+                targets: [legacyTweet],
+                targets_size: 1,
+                target_objects: [legacyTweet],
+                target_objects_size: 1,
+            });
+            continue;
+        }
+
+        if (type === "quote") {
+            if (!legacyTweet) {
+                if (n.text) pushCustomNotification();
+                continue;
+            }
+            const actorRaw = rawActors[0] || rawPost?.author || null;
+            if (followingOnly && !isFollowedAccount(actorRaw)) continue;
+            const actor = actorRaw ? xitterUserToLegacy(actorRaw) : legacyTweet.user;
+            const quotedObj = legacyTweet.quoted_status && legacyTweet.quoted_status.user?.id_str === currentUserId
+                ? legacyTweet.quoted_status
+                : { ...legacyTweet, user: currentUser };
+            const pos = allocPos(baseTs);
+            if (n.created_at) rememberBounded(notifTimestampByPos, pos, n.created_at);
+            activities.push({
+                action: "quoted_tweet",
+                max_position: pos,
+                min_position: pos,
+                created_at: createdAt,
+                sources: [actor],
+                sources_size: 1,
+                targets: [legacyTweet],
+                targets_size: 1,
+                target_objects: [quotedObj],
+                target_objects_size: 1,
+            });
+            continue;
+        }
+
+        // bell, staff, money, or any future Xitter notification type
+        pushCustomNotification();
+    }
+
+    return activities;
+}
+
 const apiRoutes = [
     // Verify credentials -> GET /api/v1/me
     {
@@ -1141,72 +1674,156 @@ const apiRoutes = [
         },
     },
 
-    // Mentions timeline -> GET /api/v1/search/posts?q=@{screen_name}
+    // Mentions timeline -> GET /api/v1/notifications?type=mentions
     {
         method: "GET",
         path: "/1.1/statuses/mentions_timeline.json",
         handle: async ({ searchParams, signal }) => {
-            const screenName = getCurrentScreenName();
-            if (!screenName) return { status: 200, body: [] };
+            const userKey = getCurrentUserId() || getCurrentScreenName() || "me";
             const maxId = searchParams.get("max_id");
             const sinceId = searchParams.get("since_id");
+            const followingOnly = searchParams.get("filters") === "following";
             const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
-            const prefix = `mentions-${screenName.toLowerCase()}`;
-            const query = new URLSearchParams({ q: `@${screenName}`, limit: String(count) });
+            const prefix = `mentions-${userKey}-${followingOnly ? "following" : "all"}`;
+            const baseQuery = new URLSearchParams({ type: "mentions", limit: String(count) });
+
+            let cursor = null;
             if (maxId) {
-                const cursor = lookupCursorForMaxId(prefix, maxId);
+                cursor = lookupCursorForMaxId(prefix, maxId);
                 if (!cursor) return { status: 200, body: [] };
-                query.set("cursor", cursor);
+            } else if (sinceId) {
+                const sinceIso = mentionTimestampByTweetId.get(sinceId);
+                if (sinceIso) {
+                    baseQuery.set("since", sinceIso);
+                }
             }
-            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
-            if (!res.ok) return xitterErrorToTwitter(res);
-            const items = Array.isArray(res.json?.data) ? res.json.data : [];
-            const quotedMap = await hydrateQuotes(items, signal);
-            let tweets = items
-                .filter(p => p.author?.screen_name?.toLowerCase() !== screenName.toLowerCase())
-                .map(p => xitterPostToLegacy(p, quotedMap, { unwrapRepost: true }))
-                .filter(Boolean);
-            storeCursorForTail(prefix, tweets, res.json?.next_cursor);
+
+            let res = null;
+            let tweets = [];
+            let nextCursor = null;
+            const seenIds = new Set();
+            const maxPages = followingOnly ? 3 : 1;
+
+            for (let page = 0; page < maxPages; page++) {
+                const query = new URLSearchParams(baseQuery);
+                if (cursor) query.set("cursor", cursor);
+                res = await xitterApiFetch(`/notifications?${query.toString()}`, { signal });
+                if (!res.ok) return xitterErrorToTwitter(res);
+
+                if (res.json?.last_seen_at) {
+                    notificationState.lastSeenAt = res.json.last_seen_at;
+                }
+                const items = Array.isArray(res.json?.data) ? res.json.data : [];
+                if (!maxId && page === 0 && items.length > 0 && items[0]?.created_at) {
+                    updateNewestNotificationTimestamp("newestMentionCreatedAt", items[0].created_at);
+                }
+
+                const matching = followingOnly
+                    ? items.filter(n => Boolean(n?.actors?.[0]?.viewer?.following || n?.post?.author?.viewer?.following))
+                    : items;
+                const rawPosts = matching.map(n => n?.post).filter(Boolean);
+                const quotedMap = await hydrateQuotes(rawPosts, signal);
+
+                for (const n of matching) {
+                    if (!n?.post) continue;
+                    const tweet = xitterPostToLegacy(n.post, quotedMap, { unwrapRepost: true });
+                    if (!tweet || seenIds.has(tweet.id_str)) continue;
+                    seenIds.add(tweet.id_str);
+                    if (n.created_at) {
+                        rememberBounded(mentionTimestampByTweetId, tweet.id_str, n.created_at);
+                    }
+                    tweets.push(tweet);
+                }
+
+                nextCursor = res.json?.next_cursor || null;
+                if (tweets.length > 0 || !nextCursor) break;
+                cursor = nextCursor;
+            }
+
+            if (tweets.length > 0 && nextCursor) {
+                storeCursorForTail(prefix, tweets, nextCursor);
+            }
             if (!maxId) {
                 tweets = filterNewerThanSinceId(tweets, sinceId, prefix);
+                refreshNotificationUnreadCount("mentions").catch(() => {});
             }
-            return { status: 200, body: tweets, headers: res.headers };
+            return { status: 200, body: tweets, headers: res?.headers || {} };
         },
     },
 
-    // Notifications / Activity -> GET /api/v1/search/posts?q=@{screen_name}
+    // Notifications / Activity -> GET /api/v1/notifications
     {
         method: "GET",
         path: "/1.1/activity/about_me.json",
         handle: async ({ searchParams, signal }) => {
-            const screenName = getCurrentScreenName();
-            if (!screenName) return { status: 200, body: [] };
-            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "20", 10) || 20, 1), 100);
-            const query = new URLSearchParams({ q: `@${screenName}`, limit: String(count) });
-            const res = await xitterApiFetch(`/search/posts?${query.toString()}`, { signal });
-            if (!res.ok) return xitterErrorToTwitter(res);
-            const items = Array.isArray(res.json?.data) ? res.json.data : [];
-            const quotedMap = await hydrateQuotes(items, signal);
-            const activities = items
-                .filter(p => p.author?.screen_name?.toLowerCase() !== screenName.toLowerCase())
-                .map(p => {
-                    const tweet = xitterPostToLegacy(p, quotedMap, { unwrapRepost: true });
-                    if (!tweet) return null;
-                    return {
-                        action: p.reply_to ? "reply" : "mention",
-                        max_position: tweet.id_str,
-                        min_position: tweet.id_str,
-                        created_at: tweet.created_at,
-                        sources: [tweet.user],
-                        sources_size: 1,
-                        targets: [tweet],
-                        targets_size: 1,
-                        target_objects: [],
-                        target_objects_size: 0,
-                    };
-                })
-                .filter(Boolean);
-            return { status: 200, body: activities, headers: res.headers };
+            const userKey = getCurrentUserId() || getCurrentScreenName() || "me";
+            const maxId = searchParams.get("max_id");
+            const sinceId = searchParams.get("since_id");
+            const followingOnly = searchParams.get("filters") === "following";
+            const count = Math.min(Math.max(parseInt(searchParams.get("count") || "40", 10) || 40, 1), 100);
+            const prefix = `notifications-${userKey}-${followingOnly ? "following" : "all"}`;
+            const baseQuery = new URLSearchParams({ limit: String(count) });
+
+            let cursor = null;
+            if (maxId) {
+                cursor = lookupCursorForMaxId(prefix, maxId);
+                if (!cursor) return { status: 200, body: [] };
+            } else if (sinceId) {
+                let sinceIso = notifTimestampByPos.get(sinceId);
+                if (!sinceIso && /^\d{13,}$/.test(sinceId)) {
+                    const plusOne = String(Number(sinceId) + 1);
+                    sinceIso = notifTimestampByPos.get(plusOne);
+                    if (!sinceIso) {
+                        const ms = Number(sinceId);
+                        if (Number.isFinite(ms) && ms > 1e12) {
+                            sinceIso = new Date(ms).toISOString();
+                        }
+                    }
+                }
+                if (sinceIso) {
+                    baseQuery.set("since", sinceIso);
+                }
+            }
+
+            let res = null;
+            let activities = [];
+            let nextCursor = null;
+            const maxPages = followingOnly ? 3 : 1;
+
+            for (let page = 0; page < maxPages; page++) {
+                const query = new URLSearchParams(baseQuery);
+                if (cursor) query.set("cursor", cursor);
+                res = await xitterApiFetch(`/notifications?${query.toString()}`, { signal });
+                if (!res.ok) return xitterErrorToTwitter(res);
+
+                if (res.json?.last_seen_at) {
+                    notificationState.lastSeenAt = res.json.last_seen_at;
+                }
+                const items = Array.isArray(res.json?.data) ? res.json.data : [];
+                if (!maxId && page === 0 && items.length > 0 && items[0]?.created_at) {
+                    updateNewestNotificationTimestamp("newestCreatedAt", items[0].created_at);
+                }
+
+                const rawPosts = items.map(n => n?.post).filter(Boolean);
+                const quotedMap = await hydrateQuotes(rawPosts, signal);
+                const converted = xitterNotificationsToActivities(items, quotedMap, { followingOnly });
+                activities.push(...converted);
+
+                nextCursor = res.json?.next_cursor || null;
+                if (activities.length > 0 || !nextCursor) break;
+                cursor = nextCursor;
+            }
+
+            if (activities.length > 0 && nextCursor) {
+                const lastPos = activities[activities.length - 1]?.min_position;
+                if (lastPos) {
+                    cursors[`${prefix}-${lastPos}`] = nextCursor;
+                }
+            }
+            if (!maxId) {
+                refreshNotificationUnreadCount("all").catch(() => {});
+            }
+            return { status: 200, body: activities, headers: res?.headers || {} };
         },
     },
 
@@ -2536,6 +3153,9 @@ window.__XITTER_OTD__ = {
     extractTextEntities,
     xitterUserToLegacy,
     xitterPostToLegacy,
+    xitterNotificationsToActivities,
+    refreshNotificationUnreadCount,
+    markNotificationsRead,
     matchRoute,
     formatTwitterStyle,
 };
